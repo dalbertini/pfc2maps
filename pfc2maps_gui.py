@@ -220,6 +220,7 @@ class Gui(object):
             self.axs[i].set_axis_off()
         self.fig.text(0.995, 0.003, "pfc2maps v%s — EN DÉVELOPPEMENT" % __version__,
                       ha="right", va="bottom", fontsize=7, color=MUTED)
+        self.fig.canvas.mpl_connect("button_press_event", self._on_click)
 
     def _run_bg(self, fn, done_label):
         if getattr(self, "busy", False):
@@ -442,6 +443,46 @@ class Gui(object):
         self.fig.subplots_adjust(**LAYOUT)
         self.canvas.draw()
 
+    def _on_click(self, event):
+        """Temps réel : clic sur topo / adhésion / module -> courbe du
+        pixel en figure 4 ; clic sur la figure 4 -> retour à la moyenne."""
+        if event.inaxes is None or event.xdata is None or event.ydata is None:
+            return
+        if event.inaxes is self.axs[3]:
+            self._draw_avg_curve(); self.canvas.draw_idle(); return
+        if self.data is None or getattr(self.data, "F", None) is None:
+            return
+        if event.inaxes not in (self.axs[0], self.axs[1], self.axs[2]):
+            return
+        col = int(round(event.xdata)); row = int(round(event.ydata))
+        d = self.data
+        if not (0 <= col < d.xres and 0 <= row < d.yres):
+            return
+        self._draw_pixel_curve(row, col)
+        self.canvas.draw_idle()
+
+    def _draw_pixel_curve(self, row, col):
+        """Courbe de force COMPLETE (approche + retrait) du pixel (col, row),
+        pic / snap-in / pull-off marqués en pointillés colorés."""
+        d = self.data
+        i = row * d.xres + col
+        ax = self.axs[3]; ax.clear(); ax.set_facecolor(BG)
+        ax.plot(d.z, d.F[i], "-", lw=1, color="#8fb7ff")
+        for idx_pt, cc in ((d.i_pk[i], ACCENT), (d.i_si[i], WARN), (d.i_po[i], DANGER)):
+            try:
+                ax.axvline(d.z[idx_pt], color=cc, lw=.7, ls=":")
+            except (IndexError, TypeError):
+                pass
+        ax.axhline(0, color=MUTED, lw=.5)
+        ax.set_xlabel("Z (nm)", fontsize=8, color=MUTED)
+        ax.set_ylabel("F (nN)", fontsize=8, color=MUTED)
+        ax.tick_params(colors=MUTED, labelsize=8)
+        for sp in ax.spines.values():
+            sp.set_color(EDGE)
+        ax.set_title("Pixel (%d, %d) — pic %.2f nN | pull-off %.2f nN"
+                     % (col, row, d.F_pk[i], d.F_po[i]), fontsize=9, color=FG)
+        self.fig.subplots_adjust(**LAYOUT)
+
     def _draw_avg_curve(self):
         ax = self.axs[3]; ax.clear()
         ax.set_facecolor(BG)
@@ -452,6 +493,7 @@ class Gui(object):
         Fm = d.F[:, lo:hi].mean(axis=0)
         zz = d.z[lo:hi] - d.z[i0]
         ax.plot(zz, Fm, "o-", ms=2, lw=1, color="#8fb7ff")
+        ax.set_title("Courbe moyenne (tous les pixels)", fontsize=9, color=FG)
         ax.axhline(0, color=MUTED, lw=.5)
         ax.set_xlabel("Z - Z(pic)  (nm)", fontsize=8, color=MUTED)
         ax.set_ylabel("F (nN)", fontsize=8, color=MUTED)
