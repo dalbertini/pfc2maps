@@ -160,14 +160,14 @@ class Gui(object):
                                 resolution=1, showvalue=0, command=self.on_zscale,
                                 bg=PANEL, fg=FG, troughcolor=FIELD,
                                 highlightthickness=0, bd=0,
-                                activebackground=ACCENT, activeforeground=FG)
+                                activebackground=ACCENT)
         self.scl_min.set(0)
         self.scl_min.pack(side="left", padx=(0, 4))
         self.scl_max = tk.Scale(zr, from_=0, to=850, orient="horizontal", length=115,
                                resolution=1, showvalue=0, command=self.on_zscale,
                                bg=PANEL, fg=FG, troughcolor=FIELD,
                                highlightthickness=0, bd=0,
-                               activebackground=ACCENT, activeforeground=FG)
+                               activebackground=ACCENT)
         self.scl_max.set(850)
         self.scl_max.pack(side="left", padx=(4, 0))
         self.lbl_zrange = ttk.Label(left, text="min nm  ←→  max nm", style="Muted.TLabel",
