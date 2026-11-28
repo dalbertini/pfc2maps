@@ -85,11 +85,13 @@ class Gui(object):
         zr = ttk.Frame(left); zr.pack(fill="x")
         ttk.Label(zr, text="min %").pack(side="left")
         self.scl_min = tk.Scale(zr, from_=0, to=50, orient="horizontal", length=110,
-                                value=2, command=self.on_zscale, showvalue=0)
+                                showvalue=0, command=self.on_zscale)
+        self.scl_min.set(2)
         self.scl_min.pack(side="left", padx=4)
         ttk.Label(zr, text="max %").pack(side="left", padx=(6, 0))
         self.scl_max = tk.Scale(zr, from_=50, to=100, orient="horizontal", length=110,
-                               value=98, command=self.on_zscale, showvalue=0)
+                               showvalue=0, command=self.on_zscale)
+        self.scl_max.set(98)
         self.scl_max.pack(side="left", padx=4)
         self.lbl_zrange = ttk.Label(left, text="", font=("Consolas", 8))
         self.lbl_zrange.pack(anchor="w")
