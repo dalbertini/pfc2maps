@@ -92,19 +92,19 @@ class Gui(object):
                   text="ν par défaut 0.30 ; modifiable à tout moment.\n(v0.3 : un ν PAR ZONE, ex. 0.30 / 0.50)"
                   ).pack(anchor="w", pady=(2, 0))
 
-        # --- Échelle Z topo (nm) ---------------------------------------------
-        ttk.Label(left, text="Échelle Z topo (nm)",
+        # --- Échelle Z topo ------------------------------------------------
+        ttk.Label(left, text="Échelle Z topo (percentiles)",
                   font=("", 10, "bold")).pack(anchor="w", pady=(10, 0))
         zr = ttk.Frame(left); zr.pack(fill="x")
-        ttk.Label(zr, text="min nm").pack(side="left")
-        self.scl_min = tk.Scale(zr, from_=0, to=800, orient="horizontal", length=110,
-                                resolution=1, showvalue=0, command=self.on_zscale)
-        self.scl_min.set(0)
+        ttk.Label(zr, text="min %").pack(side="left")
+        self.scl_min = tk.Scale(zr, from_=0, to=50, orient="horizontal", length=110,
+                                showvalue=0, command=self.on_zscale)
+        self.scl_min.set(2)
         self.scl_min.pack(side="left", padx=4)
-        ttk.Label(zr, text="max nm").pack(side="left", padx=(6, 0))
-        self.scl_max = tk.Scale(zr, from_=0, to=800, orient="horizontal", length=110,
-                               resolution=1, showvalue=0, command=self.on_zscale)
-        self.scl_max.set(800)
+        ttk.Label(zr, text="max %").pack(side="left", padx=(6, 0))
+        self.scl_max = tk.Scale(zr, from_=50, to=100, orient="horizontal", length=110,
+                               showvalue=0, command=self.on_zscale)
+        self.scl_max.set(98)
         self.scl_max.pack(side="left", padx=4)
         self.lbl_zrange = ttk.Label(left, text="", font=("Consolas", 8))
         self.lbl_zrange.pack(anchor="w")
@@ -293,7 +293,6 @@ class Gui(object):
         d = self.data
         self.im_topo = self._imshow(self.axs[0], d.h_rel, "Topographie (h_rel, nm)",
                                     "nm", COLORMAPS["topo"])
-        self._reset_zscale()
         self._apply_zscale()
         self._imshow(self.axs[1], d.map_of("adhesion"), "Adhésion (pull-off)", "nN", COLORMAPS["adhesion"])
         self._draw_avg_curve()
@@ -308,22 +307,12 @@ class Gui(object):
         self.canvas.draw_idle()
 
     def _apply_zscale(self):
-        v0 = float(self.scl_min.get()); v1 = float(self.scl_max.get())
-        if v0 >= v1:
-            v0 = max(0.0, v1 - 1.0)
+        p0 = self.scl_min.get(); p1 = self.scl_max.get()
+        if p0 >= p1:
+            p0 = max(0, p1 - 1)
+        v0, v1 = np.nanpercentile(self.data.h_rel, [p0, p1])
         self.im_topo.set_clim(v0, v1)
-        self.lbl_zrange.config(text="Z : %.0f → %.0f nm" % (v0, v1))
-
-    def _reset_zscale(self):
-        """Réglage par fichier : max = point le plus haut + 15 % de marge
-        (règle actée avec David), curseurs jusqu'à 800 nm minimum."""
-        hmax = float(np.nanmax(self.data.h_rel))
-        vmax = float(np.ceil(hmax * 1.15))
-        top = max(800.0, vmax)
-        self.scl_min.config(to=top)
-        self.scl_max.config(to=top)
-        self.scl_min.set(0)
-        self.scl_max.set(min(top, vmax))
+        self.lbl_zrange.config(text="Z : %.1f → %.1f nm" % (v0, v1))
 
     def _draw_module(self, E, model):
         self._imshow(self.axs[2], E, "Module (%s)" % model, "GPa", COLORMAPS["module"])
