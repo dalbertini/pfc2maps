@@ -315,10 +315,11 @@ class Gui(object):
         self.lbl_zrange.config(text="Z : %.0f → %.0f nm" % (v0, v1))
 
     def _reset_zscale(self):
-        """Réglage par fichier : max = point le plus haut + 15 % de marge
-        (règle actée avec David), curseurs jusqu'à 850 nm minimum."""
+        """Réglage par fichier : max = point le plus haut + 25 % de marge,
+        arrondi à la dizaine supérieure (règle actée avec David : 677,3 nm
+        -> 850 nm), curseurs jusqu'à 850 nm minimum."""
         hmax = float(np.nanmax(self.data.h_rel))
-        vmax = float(np.ceil(hmax * 1.15))
+        vmax = float(np.ceil(hmax * 1.25 / 10.0) * 10.0)
         top = max(850.0, vmax)
         self.scl_min.config(to=top)
         self.scl_max.config(to=top)
