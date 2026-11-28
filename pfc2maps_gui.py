@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+pfc2maps — interface de travail (Tkinter, zéro dépendance en plus)
+================================================================
+EN DÉVELOPPEMENT / DEBUG — v0.2.0-dev
+
+    python pfc2maps_gui.py
+
+* Ouvrir un .pfc (lecture par morceaux, gros fichiers OK)
+* Panneau métadonnées : pointe + surface
+* Cartes : topographie, adhésion, module
+* Choix du modèle de fit : Hertz / DMT / Sneddon / JKR
+* Roadmap v0.3 : zones dessinées à la main, un modèle par zone
+"""
+import os
+import queue
+import threading
+import traceback
+
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+
+import numpy as np
+
+import pfc2maps as p2m
+
+__version__ = p2m.__version__
+
+COLORMAPS = {"topo": "afmhot", "adhesion": "cividis", "module": "viridis"}
+
+
+class Gui(object):
+    def __init__(self, root):
+        self.root = root
+        root.title("pfc2maps v%s — EN DÉVELOPPEMENT (debug)" % __version__)
+        root.geometry("1250x820")
+        self.q = queue.Queue()
+        self.data = None          # p2m.PfcData
+        self.fit_cache = {}       # modele -> carte
+        self._build()
+        self._poll()
+
+    # ------------------------------------------------------------------ UI
+    def _build(self):
+        top = ttk.Frame(self.root); top.pack(fill="x", padx=8, pady=6)
+        ttk.Button(top, text="Ouvrir un .pfc…", command=self.open_file).pack(side="left")
+        self.lbl_file = ttk.Label(top, text="aucun fichier", foreground="#555")
+        self.lbl_file.pack(side="left", padx=10)
+        self.pb = ttk.Progressbar(top, mode="indeterminate", length=160)
+        self.lbl_state = ttk.Label(top, text="", foreground="#0a7")
+        self.lbl_state.pack(side="right")
+
+        body = ttk.Frame(self.root); body.pack(fill="both", expand=True, padx=8)
+        left = ttk.Frame(body, width=330); left.pack(side="left", fill="y", padx=(0, 8))
+        left.pack_propagate(False)
+        ttk.Label(left, text="Métadonnées", font=("", 11, "bold")).pack(anchor="w", pady=(6, 2))
+        self.txt_meta = tk.Text(left, height=18, width=44, font=("Consolas", 9), bg="#f7f7f7")
+        self.txt_meta.pack(fill="x")
+        ttk.Label(left, text="Modèle de fit (branche retour)",
+                  font=("", 11, "bold")).pack(anchor="w", pady=(10, 2))
+        self.model = tk.StringVar(value="DMT")
+        for m in ("Hertz", "DMT", "Sneddon", "JKR"):
+            ttk.Radiobutton(left, text=m + (" (long)" if m == "JKR" else ""),
+                            variable=self.model, value=m,
+                            command=self.on_model_change).pack(anchor="w")
+        ttk.Label(left, foreground="#a30",
+                  text="(v0.3 : zones à dessiner à la main,\nun modèle par zone)").pack(anchor="w", pady=8)
+        self.lbl_stats = ttk.Label(left, text="", font=("Consolas", 9), justify="left")
+        self.lbl_stats.pack(anchor="w", pady=8)
+
+        right = ttk.Frame(body); right.pack(side="left", fill="both", expand=True)
+        import matplotlib
+        matplotlib.use("TkAgg")
+        from matplotlib.figure import Figure
+        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+        self.fig = Figure(figsize=(9, 6.2), dpi=100)
+        self.axs = [self.fig.add_subplot(2, 2, i) for i in (1, 2, 3, 4)]
+        self.canvas = FigureCanvasTkAgg(self.fig, master=right)
+        self.canvas.get_tk_widget().pack(fill="both", expand=True)
+        NavigationToolbar2Tk(self.canvas, right)
+        for ax in self.axs:
+            ax.set_axis_off()
+        self.axs[0].set_title("Topographie", fontsize=10)
+        self.axs[1].set_title("Adhésion (pull-off)", fontsize=10)
+        self.axs[2].set_title("Module", fontsize=10)
+        self.axs[3].set_title("Courbe moyenne", fontsize=10)
+        self.fig.tight_layout()
+
+    # ------------------------------------------------------- tâche de fond
+    def _run_bg(self, fn, done_label):
+        def worker():
+            try:
+                res = fn()
+                self.q.put(("ok", done_label, res))
+            except Exception:
+                self.q.put(("err", done_label, traceback.format_exc()))
+        self.pb.start(12)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _poll(self):
+        try:
+            while True:
+                kind, label, payload = self.q.get_nowait()
+                self.pb.stop()
+                if kind == "err":
+                    self.lbl_state.config(text="ERREUR", foreground="#c00")
+                    messagebox.showerror("pfc2maps", label + "\n\n" + payload[-1500:])
+                else:
+                    self.lbl_state.config(text=label, foreground="#0a7")
+                    if payload:
+                        payload()
+        except queue.Empty:
+            pass
+        self.root.after(200, self._poll)
+
+    # ------------------------------------------------------------- actions
+    def open_file(self):
+        path = filedialog.askopenfilename(
+            title="Choisir un fichier .pfc",
+            filetypes=[("Fichiers PeakForce Capture", "*.pfc"), ("Tous", "*.*")])
+        if not path:
+            return
+        self.lbl_file.config(text=os.path.basename(path))
+        self.lbl_state.config(text="décodage…", foreground="#a70")
+        self.fit_cache.clear()
+
+        def load():
+            data = p2m.PfcData(path)          # lecture par morceaux, thread séparé
+            def done():
+                self.data = data
+                self._fill_meta()
+                self._draw_all()
+            return done
+        self._run_bg(load, "fichier décodé")
+
+    def on_model_change(self):
+        if self.data is None:
+            return
+        model = self.model.get()
+        if model in self.fit_cache:
+            self._draw_module(self.fit_cache[model], model)
+            return
+
+        def work():
+            E = self.data.fit(model)
+            def done():
+                self.fit_cache[model] = E
+                self._draw_module(E, model)
+            return done
+        self._run_bg(work, "module %s calculé" % model)
+
+    # ------------------------------------------------------------- rendu
+    def _fill_meta(self):
+        d = self.data; m = d.meta
+        def g(k, dflt="?"):
+            return m.get(k) or dflt
+        txt = ("FICHIER\n  %s\n\nPOINTE\n  levier : %s\n  R : %.1f nm\n"
+               "  demi-angle : %.0f deg\n  k : %.3f N/m\n  amplitude PFT : %.1f nm (HYP. p-p)\n\n"
+               "SURFACE\n  échantillon : %s\n  Poisson : %.2f\n\n"
+               "ACQUISITION\n  scan : %.3f x %.3f nm, %d x %d px\n  rate : %s | angle : %s | frame : %s\n"
+               ) % (
+            os.path.basename(d.path),
+            g("cantilever"), d.R,
+            np.degrees(p2m.DEFAULTS["tip_half_angle_rad"]), d.k, d.amp,
+            g("sample"), d.nu,
+            d.scan_x_nm, d.scan_y_nm, d.xres, d.yres,
+            g("scan_rate"), g("scan_angle"), g("frame_dir"))
+        self.txt_meta.delete("1.0", "end")
+        self.txt_meta.insert("1.0", txt)
+        self.lbl_stats.config(
+            text=("pic méd %.2f nN | pull-off méd %.2f nN\nsnap-in méd %.2f nN | dissipation méd %.1f nN·nm"
+                  % (np.median(d.F_pk), np.median(d.F_po),
+                     np.median(d.F_si), np.median(d.diss))))
+
+    def _imshow(self, ax, arr, title, unit, cmap):
+        ax.clear(); ax.set_axis_off()
+        v0, v1 = np.nanpercentile(arr, [2, 98])
+        im = ax.imshow(arr, origin="lower", cmap=cmap, vmin=v0, vmax=v1)
+        ax.set_title(title, fontsize=10)
+        cb = self.fig.colorbar(im, ax=ax, fraction=0.046)
+        cb.ax.set_xlabel(unit, fontsize=8)
+
+    def _draw_all(self):
+        d = self.data
+        self._imshow(self.axs[0], d.h_rel, "Topographie (h_rel, nm)", "nm", COLORMAPS["topo"])
+        self._imshow(self.axs[1], d.map_of("adhesion"), "Adhésion (pull-off)", "nN", COLORMAPS["adhesion"])
+        self._draw_avg_curve()
+        self.on_model_change()
+        self.canvas.draw()
+
+    def _draw_module(self, E, model):
+        self._imshow(self.axs[2], E, "Module (%s)" % model, "GPa", COLORMAPS["module"])
+        self.lbl_stats.config(text=(self.lbl_stats.cget("text")
+                                    + "\n%s : méd %.2f GPa (%d/%d fits)"
+                                    % (model, np.nanmedian(E), np.isfinite(E).sum(), E.size)))
+        self.canvas.draw()
+
+    def _draw_avg_curve(self):
+        ax = self.axs[3]; ax.clear()
+        d = self.data
+        w = 30
+        i0 = int(np.median(d.i_pk))
+        lo, hi = max(0, i0 - w), min(d.F.shape[1], i0 + w + 1)
+        Fm = d.F[:, lo:hi].mean(axis=0)
+        zz = d.z[lo:hi] - d.z[i0]
+        ax.plot(zz, Fm, "o-", ms=2, lw=1, color="#333")
+        ax.axhline(0, color="gray", lw=.5)
+        ax.set_xlabel("Z - Z(pic)  (nm)"); ax.set_ylabel("F (nN)")
+
+
+def main():
+    root = tk.Tk()
+    Gui(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

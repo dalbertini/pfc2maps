@@ -4,7 +4,7 @@
 pfc2maps — décodeur de fichiers .pfc (PeakForce QNM Capture, Bruker NanoScope 10)
 ================================================================================
 
-EN DÉVELOPPEMENT / DEBUG — v0.1.0-dev
+EN DÉVELOPPEMENT / DEBUG — v0.2.0-dev
 Validé sur un seul fichier de référence à ce jour (voir README, section Statut).
 Les hypothèses non validées sont marquées "HYPOTHÈSE" dans le code.
 
@@ -13,41 +13,33 @@ Produit depuis un .pfc :
   - topographie (Height Sensor, log-comprimé)   -> PNG + canal .gwy
   - métriques par courbe de force : force pic, adhésion (pull-off), snap-in,
     indentation, dissipation
-  - module DMT (fit retrait, correction déflexion)  -> carte PNG + canal .gwy
-  - module JKR (fit retrait, W par pull-off, correction déflexion) -> PNG + .gwy
-  - histogrammes par zone topographique         -> PNG
+  - modules DMT / Hertz / Sneddon / JKR (fit retrait, correction déflexion)
+  - export .gwy Gwyddion multi-canaux (writer validé)
 
 Usage :
     python pfc2maps.py fichier.pfc [--outdir dossier] [--no-jkr] [--amplitude nm]
+    python pfc2maps_gui.py            (interface graphique)
 
-Dépendances : numpy, scipy, matplotlib (pas de Gwyddion requis pour écrire les .gwy).
+Dépendances : numpy (obligatoire), matplotlib (PNG).
 """
 import os
 import re
-import sys
 import struct
 import argparse
 
 import numpy as np
 
-__version__ = "0.1.0-dev"
+__version__ = "0.2.0-dev"
 
-# ---------------------------------------------------------------------------
-# Constantes physiques / calibrations (validées sur le fichier de référence ;
-# certaines sont relues dans le header quand les clés y figurent).
-# ---------------------------------------------------------------------------
 DEFAULTS = {
-    # calibration pointe RTESPA-300-30
-    "tip_radius_nm": 32.0,       # R
+    "tip_radius_nm": 32.0,       # R (pointe RTESPA-300-30)
     "poisson": 0.3,              # nu échantillon (hypothèse polymère)
-    # conversion HSDC : µV/LSB × échelle force nN/V -> nN/LSB
-    "hsvc_uv_per_lsb": 62.5,
+    "hsvc_uv_per_lsb": 62.5,     # HSDC µV/LSB
     "force_scale_nn_per_v": 1319.88,
-    # sinus PeakForce : amplitude crête-à-crête du Z (HYPOTHÈSE à valider !)
-    "pft_amplitude_nm": 35.0,
+    "pft_amplitude_nm": 35.0,    # HYPOTHÈSE crête-à-crête, à valider !
     "spring_constant": 35.308,   # k, N/m
-    # topographie : hauteur absolue ajoutée à h_rel (fenêtre couleur NanoScope)
-    "abs_offset_nm": 5900.0,
+    "abs_offset_nm": 5900.0,     # fenêtre couleur NanoScope
+    "tip_half_angle_rad": 0.436332,   # demi-angle 25 degrés (Sneddon)
 }
 FSC = DEFAULTS["hsvc_uv_per_lsb"] * 1e-6 * DEFAULTS["force_scale_nn_per_v"]  # nN/LSB
 
@@ -56,7 +48,7 @@ FSC = DEFAULTS["hsvc_uv_per_lsb"] * 1e-6 * DEFAULTS["force_scale_nn_per_v"]  # n
 # Lecture / parsing du header NanoScope
 # ---------------------------------------------------------------------------
 def read_header(path):
-    """Lit le header ASCII (jusqu'à \\*File list end) et retourne (texte, taille)."""
+    """Header ASCII (jusqu'à \\*File list end)."""
     with open(path, "rb") as f:
         chunk = f.read(4_000_000)
     end = chunk.find(b"*File list end")
@@ -66,13 +58,13 @@ def read_header(path):
 
 
 def header_value(header, key):
-    """Retourne la valeur (str) d'une clé '\\Key:' (insensible à la casse) ou None."""
+    """Valeur d'une clé '\\Key:' (insensible à la casse) ou None."""
     m = re.search(r"\\%s:\s*(.*)" % re.escape(key), header, re.IGNORECASE)
     return m.group(1).strip() if m else None
 
 
 def section_data_offset(header, section_marker):
-    """Data offset de la section '\\*Ciao ... list' qui contient section_marker."""
+    """Data offset de la section '\\*Ciao ... list' correspondante."""
     parts = re.split(r"(\\\*[A-Za-z ]+list)", header)
     for i in range(0, len(parts) - 1, 2):
         cur = parts[i + 1]
@@ -85,9 +77,9 @@ def section_data_offset(header, section_marker):
 
 
 def parse_metadata(path):
-    header, hsize = read_header(path)
-    meta = {}
-    # dimensions ('\Scan Size: 269.531 269.531 nm' — parfois '269.531 nm' seul)
+    """Métadonnées : scan, résolution, calibrations pointe et surface."""
+    header, _ = read_header(path)
+    meta = {"header_text": header}
     cand = re.findall(r"\\Scan Size:\s*(.*)", header, re.IGNORECASE)
     nums = [[float(x) for x in re.findall(r"[\d.]+", c) if x != "."] for c in cand]
     pair = next((v for v in nums if len(v) >= 2), None)
@@ -99,25 +91,27 @@ def parse_metadata(path):
     lines = header_value(header, "Lines")
     meta["xres"] = int(float(samps)) if samps else 256
     meta["yres"] = int(float(lines)) if lines else 256
-    # offsets de données
     meta["img_offset"] = section_data_offset(
         header, "Ciao image list") or 80960
     meta["cap_offset"] = section_data_offset(
         header, "Ciao force image list") or (meta["img_offset"] + meta["xres"] * meta["yres"] * 4)
-    # calibrations si présentes (sinon DEFAULTS) — clés réelles du header NanoScope 10
     for hk, mk in [("Spring Constant", "spring_constant"),
                    ("Sample Poisson's Ratio", "poisson"),
                    ("Tip Radius", "tip_radius_nm"),
-                   ("Peak Force Amplitude", "pft_amplitude_nm")]:
+                   ("Peak Force Amplitude", "pft_amplitude_nm"),
+                   ("Tip Half Angle", "tip_half_angle_rad")]:
         v = header_value(header, hk)
         if v:
             try:
                 meta[mk] = float(re.findall(r"[\d.]+", v)[0])
             except (ValueError, IndexError):
                 pass
-    meta["header_size"] = hsize
     meta["scan_rate"] = header_value(header, "Scan rate")
     meta["frame_dir"] = header_value(header, "Frame direction")
+    meta["scan_angle"] = header_value(header, "Scan angle")
+    for hk, mk in [("Cantilever", "cantilever"), ("Tip", "tip"),
+                   ("Sample", "sample"), ("Operator", "operator")]:
+        meta[mk] = header_value(header, hk)
     return meta
 
 
@@ -125,41 +119,44 @@ def parse_metadata(path):
 # Décodage des blocs
 # ---------------------------------------------------------------------------
 def read_height(path, meta):
-    """Height Sensor : float32 LE xres*yres, LOG-comprimé (comme ZSensor)."""
+    """Height Sensor : float32 LE, LOG-comprimé (comme le ZSensor).
+    h_rel = 60.12 (ln raw - ln min) nm — validé contre l'écran NanoScope."""
     n = meta["xres"] * meta["yres"]
     with open(path, "rb") as f:
         f.seek(meta["img_offset"])
         raw = np.frombuffer(f.read(4 * n), dtype="<f4").reshape(meta["yres"], meta["xres"])
-    # décompression log : h_rel = C (ln raw - ln min), C calibré 60.12 nm
-    # (validé contre l'écran NanoScope : max 677 nm)
-    C_LOG = 60.12
-    h_rel = C_LOG * (np.log(raw) - np.log(raw.min()))
+    h_rel = 60.12 * (np.log(raw) - np.log(raw.min()))
     return raw, h_rel  # nm, min posé à 0
 
 
 def read_capture(path, meta):
-    """Bloc capture : ncourbes × 1024 octets ; 256 mots u32, échantillon int16
+    """Bloc capture : ncourbes x 1024 octets ; 256 mots u32, échantillon int16
     dans la moitié haute, mot 127 = marqueur invalide -> 255 échantillons/courbe.
-    Retourne un tableau int16 (ncourbes, 255)."""
+    Lecture PAR MORCEAUX (~64 Mo max) : les .pfc peuvent dépasser le Go."""
     n = meta["xres"] * meta["yres"]
     rec = 1024
+    S = np.empty((n, 255), dtype=np.int16)
+    chunk = max(1, (64 << 20) // rec)
     with open(path, "rb") as f:
         f.seek(meta["cap_offset"])
-        words = np.frombuffer(f.read(rec * n), dtype="<u4").reshape(n, 256)
-    hi = (words >> 16).astype(np.uint16)
-    S = np.concatenate([hi[:, :127], hi[:, 128:256]], axis=1).astype(np.int16)
+        for start in range(0, n, chunk):
+            cnt = min(chunk, n - start)
+            words = np.frombuffer(f.read(rec * cnt), dtype="<u4").reshape(cnt, 256)
+            hi = (words >> 16).astype(np.uint16)
+            S[start:start + cnt] = np.concatenate(
+                [hi[:, :127], hi[:, 128:256]], axis=1)
     return S
 
 
 def force_nN(S):
-    """Force en nN : (raw - baseline) × échelle ; baseline = moyenne des
-    20 premiers échantillons (loin de la surface)."""
+    """F = (raw - baseline) x échelle ; baseline = moyenne des 20 premiers
+    échantillons (loin de la surface)."""
     base = S[:, :20].mean(axis=1)
     return (S.astype(np.float32) - base[:, None]) * np.float32(FSC)
 
 
 def z_waveform(nsamples, amplitude_nm):
-    """Z(t) du sinus PeakForce : minimum (pointe la plus proche) à t=51.5.
+    """Z(t) du sinus PeakForce : minimum (pointe au plus proche) à t=51.5.
     ATTENTION (bug historique) : 1 - cos, pas 1 + cos."""
     t = np.arange(nsamples, dtype=np.float64)
     return (amplitude_nm / 2.0) * (1.0 - np.cos(2 * np.pi * (t - 51.5) / nsamples))
@@ -169,9 +166,9 @@ def z_waveform(nsamples, amplitude_nm):
 # Métriques par courbe
 # ---------------------------------------------------------------------------
 def curve_events(F):
-    """Indices du pic, du snap-in (creux AVANT le pic) et du pull-off
-    (creux APRÈS le pic). Piège : le snap-in est souvent PLUS profond que le
-    pull-off -> un argmin global attrape le mauvais creux."""
+    """Pic, snap-in (creux AVANT le pic), pull-off (creux APRÈS le pic).
+    Piège : le snap-in est souvent PLUS profond que le pull-off -> un argmin
+    global attrape le mauvais creux."""
     i_pk = F.argmax(axis=1)
     appr = np.where(np.arange(F.shape[1])[None, :] >= i_pk[:, None], np.float32(0), F)
     i_si = appr.argmin(axis=1)
@@ -182,8 +179,7 @@ def curve_events(F):
 
 
 def dissipation_nN_nm(F, z, i_si, i_po):
-    """Travail net sur un cycle : somme F·dz sur la fenêtre contact.
-    Approx : fenêtre [i_si, i_po], dz = z(t+1)-z(t)."""
+    """Travail net sur un cycle : somme F·dz sur la fenêtre contact."""
     nc = F.shape[0]
     out = np.zeros(nc, dtype=np.float32)
     for c in range(nc):
@@ -193,51 +189,72 @@ def dissipation_nN_nm(F, z, i_si, i_po):
     return out
 
 
-def fit_dmt(F, z, i_pk, i_po, k):
-    """DMT sur la branche retour (pic -> pull-off), indentation corrigée de la
-    déflexion : delta = (z_po - z) - (F - F_po)/k.  F = a + b·delta^1.5,
-    E* = 0.75·b/sqrt(R), E = E*(1-nu^2).  Retourne (idx, E GPa, R²)."""
-    nc = F.shape[0]
-    rows = np.arange(nc)
+def retract_segments(F, z, i_pk, i_po, k, span_max=40):
+    """Segment retour (pic+2 -> pull-off) avec indentation corrigée de la
+    déflexion : delta = (z_po - z) - (F - F_po)/k. Retourne (idx, dseg, Fseg,
+    F_po_seg). L'indentation VRAIE exige la déflexion : à ~1 nm d'indentation,
+    F/k (~0,4 nm au pic) est du même ordre !"""
+    rows = np.arange(F.shape[0])
     F_po = F[rows, i_po]
     span = i_po - (i_pk + 2)
-    ok = (span > 5) & (span <= 40) & (F_po < -0.5)
-    idx = np.where(ok)[0]
-    SP = int(span[idx].max())
-    cols = (i_pk[idx] + 2)[:, None] + np.arange(SP)[None, :]
-    msk = cols <= i_po[idx][:, None]
-    d = (z[i_po[idx]][:, None] - z[cols]) - (F[idx[:, None], cols] - F_po[idx][:, None]) / np.float32(k)
-    xv = np.where(msk, np.power(np.maximum(d, 0), 1.5), np.float32(np.nan))
-    yv = np.where(msk, F[idx[:, None], cols], np.float32(np.nan))
-    with np.errstate(invalid="ignore"):
-        mx = np.nanmean(xv, axis=1); my = np.nanmean(yv, axis=1)
-        b = np.nansum((xv - mx[:, None]) * (yv - my[:, None]), axis=1) / np.nansum((xv - mx[:, None]) ** 2, axis=1)
-        yhat = (my - b * mx)[:, None] + b[:, None] * xv
-        r2 = 1 - np.nansum((yv - yhat) ** 2, axis=1) / np.nansum((yv - my[:, None]) ** 2, axis=1)
-    good = (b > 0) & (np.nanmax(xv, axis=1) > 0.4 ** 1.5) & (r2 > 0.8)
-    return idx[good], (0.75 * b[good] / np.sqrt(R_TIP)) * (1 - NU ** 2), r2[good]
-
-
-def fit_jkr(F, z, i_pk, i_po, k):
-    """JKR sur la branche retour. Solution paramétrique exacte :
-        F = 6·pi·W·R·(x^3 - x^1.5),  delta = S·(x^2 - 2/3·sqrt(x))
-        avec x = a/a0, a0^3 = 9·pi·W·R^2/(2E*), S = a0^2/R
-    W déduit du pull-off : F_po = -3·pi·W·R/2. Fit par grille (E*, décalage
-    du point de contact), vectorisé. Retourne (idx, E GPa, W J/m²)."""
-    nc = F.shape[0]
-    rows = np.arange(nc)
-    F_po = F[rows, i_po]
-    span = i_po - (i_pk + 2)
-    ok = (span > 5) & (span <= 40) & (F_po < -0.5)
+    ok = (span > 5) & (span <= span_max) & (F_po < -0.5)
     idx = np.where(ok)[0]
     SP = int(span[idx].max())
     cols = (i_pk[idx] + 2)[:, None] + np.arange(SP)[None, :]
     msk = cols <= i_po[idx][:, None]
     Fseg = np.where(msk, F[idx[:, None], cols], np.float32(np.nan))
-    d = (z[i_po[idx]][:, None] - z[cols]) - (Fseg - F_po[idx][:, None].astype(np.float32)) / np.float32(k)
-    W = 2.0 * np.abs(F_po[idx]) / (3 * np.pi * R_TIP)          # nN/nm = J/m²
+    d = (z[i_po[idx]][:, None] - z[cols]) - \
+        (Fseg - F_po[idx][:, None].astype(np.float32)) / np.float32(k)
+    return idx, np.where(msk, d, np.float32(np.nan)), Fseg, F_po[idx]
+
+
+def fit_dmt(F, z, i_pk, i_po, k):
+    """DMT : F = a + b·delta^1.5, E* = 0.75·b/sqrt(R). (idx, E GPa, R²)"""
+    idx, d, Fseg, _ = retract_segments(F, z, i_pk, i_po, k)
+    xv = np.power(np.maximum(d, 0), 1.5)
+    with np.errstate(invalid="ignore"):
+        mx = np.nanmean(xv, axis=1); my = np.nanmean(Fseg, axis=1)
+        b = np.nansum((xv - mx[:, None]) * (Fseg - my[:, None]), axis=1) / np.nansum((xv - mx[:, None]) ** 2, axis=1)
+        r2 = 1 - np.nansum((Fseg - (my - b * mx)[:, None] - b[:, None] * xv) ** 2, axis=1) / \
+            np.nansum((Fseg - my[:, None]) ** 2, axis=1)
+    good = (b > 0) & (np.nanmax(xv, axis=1) > 0.4 ** 1.5) & (r2 > 0.8)
+    return idx[good], (0.75 * b[good] / np.sqrt(R_TIP)) * (1 - NU ** 2), r2[good]
+
+
+def fit_hertz(F, z, i_pk, i_po, k):
+    """Hertz (sans adhésion) : F = b·delta^1.5 forcé par l'origine.
+    E* = 0.75·b/sqrt(R). (idx, E GPa)"""
+    idx, d, Fseg, _ = retract_segments(F, z, i_pk, i_po, k)
+    xv = np.power(np.maximum(d, 0), 1.5)
+    with np.errstate(invalid="ignore"):
+        b = np.nansum(xv * Fseg, axis=1) / np.nansum(xv * xv, axis=1)
+        r2 = 1 - np.nansum((Fseg - b[:, None] * xv) ** 2, axis=1) / \
+            np.nansum((Fseg - np.nanmean(Fseg, axis=1)[:, None]) ** 2, axis=1)
+    good = (b > 0) & (r2 > 0.5)
+    return idx[good], (0.75 * b[good] / np.sqrt(R_TIP)) * (1 - NU ** 2)
+
+
+def fit_sneddon(F, z, i_pk, i_po, k):
+    """Sneddon (pointe conique) : F = (2/pi)·E·tan(alpha)·delta^2.
+    E = b·pi/(2·tan(alpha)). (idx, E GPa)"""
+    idx, d, Fseg, _ = retract_segments(F, z, i_pk, i_po, k)
+    xv = np.power(np.maximum(d, 0), 2.0)
+    with np.errstate(invalid="ignore"):
+        mx = np.nanmean(xv, axis=1); my = np.nanmean(Fseg, axis=1)
+        b = np.nansum((xv - mx[:, None]) * (Fseg - my[:, None]), axis=1) / np.nansum((xv - mx[:, None]) ** 2, axis=1)
+    good = b > 0
+    return idx[good], (b[good] * np.pi / (2 * np.tan(TIP_HALF_ANGLE))) * (1 - NU ** 2)
+
+
+def fit_jkr(F, z, i_pk, i_po, k):
+    """JKR : solution paramétrique exacte.
+        F = 6·pi·W·R·(x^3 - x^1.5),  delta = S·(x^2 - 2/3·sqrt(x))
+        x = a/a0, a0^3 = 9·pi·W·R^2/(2E*), S = a0^2/R
+    W par pull-off : F_po = -3·pi·W·R/2. Grille (E*, point de contact).
+    (idx, E GPa, W J/m²)"""
+    idx, d, Fseg, F_po = retract_segments(F, z, i_pk, i_po, k)
+    W = 2.0 * np.abs(F_po) / (3 * np.pi * R_TIP)
     F6 = (6 * np.pi * W * R_TIP).astype(np.float32)
-    # courbe universelle (adimensionnée)
     xg = np.linspace(0.55, 1.9, 1200)
     dfun = xg ** 2 - (2.0 / 3.0) * np.sqrt(xg)
     ffun = xg ** 3 - xg ** 1.5
@@ -247,8 +264,7 @@ def fit_jkr(F, z, i_pk, i_po, k):
         w = ((u - dfun[j - 1]) / (dfun[j] - dfun[j - 1])).astype(np.float32)
         return (ffun[j - 1] + w * (ffun[j] - ffun[j - 1])).astype(np.float32)
 
-    NC = len(idx)
-    best = np.full(NC, np.float32(np.inf)); bE = np.zeros(NC)
+    best = np.full(len(idx), np.float32(np.inf)); bE = np.zeros(len(idx))
 
     def sweep(Estars, Deltas):
         nonlocal best, bE
@@ -268,9 +284,11 @@ def fit_jkr(F, z, i_pk, i_po, k):
     return idx, bE * (1 - NU ** 2), W
 
 
+MODELS = {"DMT": fit_dmt, "Hertz": fit_hertz, "Sneddon": fit_sneddon, "JKR": fit_jkr}
+
+
 # ---------------------------------------------------------------------------
-# Writer .gwy (format Gwyddion GWYP) — validé contre Gwyddion 2.71
-# Spéc : gwyddion.net/documentation/user-guide-en/gwyfile-format.html
+# Writer .gwy (Gwyddion GWYP) — validé contre Gwyddion 2.71
 # ---------------------------------------------------------------------------
 def gwy_component(name, tcode, payload):
     return name.encode() + b"\0" + tcode.encode() + payload
@@ -300,8 +318,8 @@ def gwy_datafield(arr2d, xreal, yreal, unit_xy, unit_z):
 
 
 def write_gwy(path, channels, xreal_m, yreal_m):
-    """channels : liste (titre, array2d, unit_z). Gwyddion stocke top->bottom :
-    frame direction Up -> flip vertical."""
+    """channels : (titre, array2d, unit_z). Gwyddion stocke top->bottom :
+    frame Up -> flip vertical."""
     comps = []
     for i, (title, arr, uz) in enumerate(channels):
         comps.append(("/%d/data/title" % i, "s", title))
@@ -314,20 +332,70 @@ def write_gwy(path, channels, xreal_m, yreal_m):
 
 
 # ---------------------------------------------------------------------------
-# Programme principal
+# Pipeline réutilisable (CLI + interface graphique)
 # ---------------------------------------------------------------------------
 R_TIP = DEFAULTS["tip_radius_nm"]
 NU = DEFAULTS["poisson"]
+TIP_HALF_ANGLE = DEFAULTS["tip_half_angle_rad"]
 
 
+class PfcData(object):
+    """Décodage complet d'un .pfc : métadonnées, topographie, courbes, métriques.
+    .fit(model) -> carte de module (GPa) ; .drop_curves() libère la mémoire."""
+
+    def __init__(self, path, keep_curves=True):
+        self.path = path
+        self.meta = parse_metadata(path)
+        global R_TIP, NU, TIP_HALF_ANGLE
+        R_TIP = self.meta.get("tip_radius_nm", DEFAULTS["tip_radius_nm"])
+        NU = self.meta.get("poisson", DEFAULTS["poisson"])
+        TIP_HALF_ANGLE = self.meta.get("tip_half_angle_rad", DEFAULTS["tip_half_angle_rad"])
+        self.R = R_TIP; self.nu = NU
+        self.k = self.meta.get("spring_constant", DEFAULTS["spring_constant"])
+        self.amp = self.meta.get("pft_amplitude_nm", DEFAULTS["pft_amplitude_nm"])
+        _, self.h_rel = read_height(path, self.meta)
+        self.scan_x_nm = self.meta["scan_x_nm"]; self.scan_y_nm = self.meta["scan_y_nm"]
+        self.xres = self.meta["xres"]; self.yres = self.meta["yres"]
+        S = read_capture(path, self.meta)
+        self.F = force_nN(S) if keep_curves else None
+        del S
+        if self.F is not None:
+            self.z = z_waveform(self.F.shape[1], self.amp)
+            self.i_pk, self.i_si, self.i_po = curve_events(self.F)
+            rows = np.arange(len(self.F))
+            self.F_pk = self.F[rows, self.i_pk]
+            self.F_po = self.F[rows, self.i_po]
+            self.F_si = self.F[rows, self.i_si]
+            self.diss = dissipation_nN_nm(self.F, self.z, self.i_si, self.i_po)
+
+    def drop_curves(self):
+        self.F = None
+
+    def fit(self, model):
+        """Carte (yres, xres) du module selon 'model', NaN si fit impossible."""
+        if self.F is None:
+            raise RuntimeError("courbes libérées (drop_curves)")
+        idx, E = MODELS[model](self.F, self.z, self.i_pk, self.i_po, self.k)[:2]
+        flat = np.full(self.xres * self.yres, np.nan)
+        flat[idx] = E
+        return flat.reshape(self.yres, self.xres)
+
+    def map_of(self, which):
+        v = {"pic": self.F_pk, "adhesion": self.F_po,
+             "snap_in": self.F_si, "dissipation": self.diss}
+        return v[which].reshape(self.yres, self.xres)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
 def main(argv=None):
-    global R_TIP, NU  # ajustables par le header
     ap = argparse.ArgumentParser(description="Décodeur .pfc PeakForce QNM (v%s, EN DÉVELOPPEMENT)" % __version__)
     ap.add_argument("pfc", help="fichier .pfc")
-    ap.add_argument("--outdir", default=None, help="dossier de sortie (défaut : <nom>_pfc2maps)")
+    ap.add_argument("--outdir", default=None)
     ap.add_argument("--no-jkr", action="store_true", help="passer le fit JKR (long)")
     ap.add_argument("--amplitude", type=float, default=None,
-                    help="amplitude PFT crête-à-crête en nm (HYPOTHÈSE 35 par défaut)")
+                    help="amplitude PFT p-p en nm (HYPOTHÈSE 35 par défaut)")
     args = ap.parse_args(argv)
 
     base = os.path.splitext(os.path.basename(args.pfc))[0]
@@ -335,127 +403,77 @@ def main(argv=None):
     os.makedirs(out, exist_ok=True)
 
     print("[%s v%s — EN DÉVELOPPEMENT] Décodage de %s" % (base, __version__, args.pfc))
-    meta = parse_metadata(args.pfc)
-    R_TIP = meta.get("tip_radius_nm", DEFAULTS["tip_radius_nm"])
-    NU = meta.get("poisson", DEFAULTS["poisson"])
-    k = meta.get("spring_constant", DEFAULTS["spring_constant"])
-    amp = args.amplitude or meta.get("pft_amplitude_nm", DEFAULTS["pft_amplitude_nm"])
+    data = PfcData(args.pfc)
+    if args.amplitude:
+        data.amp = args.amplitude
+        data.z = z_waveform(data.F.shape[1], data.amp)
+    print("  topographie : min %.1f nm, max %.1f nm" % (data.h_rel.min(), data.h_rel.max()))
+    print("  courbes : %d | pic méd %.2f | pull-off méd %.2f | snap-in méd %.2f nN"
+          % (len(data.F), np.median(data.F_pk), np.median(data.F_po), np.median(data.F_si)))
 
-    # --- topographie ---
-    raw_h, h_rel = read_height(args.pfc, meta)
-    h_abs_nm = h_rel + DEFAULTS["abs_offset_nm"]
-    scan_m = meta["scan_x_nm"] * 1e-9
-    print("  topographie : min %.1f nm, max %.1f nm (absolu %.0f nm)"
-          % (h_rel.min(), h_rel.max(), h_abs_nm.max()))
-
-    # --- courbes ---
-    S = read_capture(args.pfc, meta)
-    F = force_nN(S)
-    del S
-    z = z_waveform(F.shape[1], amp)
-    i_pk, i_si, i_po = curve_events(F)
-    rows = np.arange(len(F))
-    F_pk = F[rows, i_pk]
-    F_po = F[rows, i_po]
-    F_si = F[rows, i_si]
-    diss = dissipation_nN_nm(F, z, i_si, i_po)
-    print("  courbes : %d | pic méd %.2f nN | pull-off méd %.2f nN | snap-in méd %.2f nN"
-          % (len(F), np.median(F_pk), np.median(F_po), np.median(F_si)))
-
-    # --- modules ---
-    dmt = np.full(len(F), np.nan)
-    idx, E_dmt, _ = fit_dmt(F, z, i_pk, i_po, k)
-    dmt[idx] = E_dmt
-    print("  DMT (retrait, corr. déflexion) : médiane %.2f GPa (%d fits)"
-          % (np.nanmedian(dmt), len(idx)))
-    jkr = np.full(len(F), np.nan)
+    maps = {"topographie": data.h_rel, "force_pic": data.map_of("pic"),
+            "adhesion": data.map_of("adhesion"), "snap_in": data.map_of("snap_in"),
+            "dissipation": data.map_of("dissipation")}
+    for m in ("DMT", "Hertz", "Sneddon"):
+        maps["module_" + m.lower()] = data.fit(m)
+        print("  %s : médiane %.2f GPa" % (m, np.nanmedian(maps["module_" + m.lower()])))
+    jkr = None
     if not args.no_jkr:
-        idx, E_jkr, W = fit_jkr(F, z, i_pk, i_po, k)
-        jkr[idx] = E_jkr
-        print("  JKR (retrait, W par pull-off) : médiane %.2f GPa, W méd %.1f mJ/m² (%d fits)"
-              % (np.nanmedian(jkr), np.median(W) * 1000, len(idx)))
-    del F
+        jkr = data.fit("JKR")
+        maps["module_jkr"] = jkr
+        print("  JKR : médiane %.2f GPa" % np.nanmedian(jkr))
+    data.drop_curves()
 
-    def unmap(a):
-        return a.reshape(meta["yres"], meta["xres"])
-
-    maps = {
-        "topographie": h_rel, "force_pic": unmap(F_pk), "adhesion": unmap(F_po),
-        "snap_in": unmap(F_si), "dissipation": unmap(diss),
-        "module_dmt": unmap(dmt), "module_jkr": unmap(jkr),
-    }
-
-    # --- zones (2 classes de hauteur) ---
-    hmed = np.median(h_rel)
-    zone_soft = h_rel < hmed
-    zone_hard = ~zone_soft
-
-    # --- sorties .gwy ---
-    channels = [("Topographie (Height Sensor)", h_abs_nm * 1e-9, "m")]
+    channels = [("Topographie (Height Sensor)",
+                 (data.h_rel + DEFAULTS["abs_offset_nm"]) * 1e-9, "m")]
     for key, unit in [("module_dmt", "GPa"), ("module_jkr", "GPa"),
+                      ("module_hertz", "GPa"), ("module_sneddon", "GPa"),
                       ("adhesion", "nN"), ("dissipation", "nN·nm")]:
-        if np.isfinite(maps[key]).any():
+        if key in maps and np.isfinite(maps[key]).any():
             channels.append((key.replace("_", " ").capitalize(),
                               np.where(np.isfinite(maps[key]), maps[key], 0.0), unit))
-    write_gwy(os.path.join(out, base + ".gwy"), channels, scan_m, meta["scan_y_nm"] * 1e-9)
+    write_gwy(os.path.join(out, base + ".gwy"), channels,
+              data.scan_x_nm * 1e-9, data.scan_y_nm * 1e-9)
 
-    # --- PNG cartes + histogrammes ---
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
-        extent = [0, meta["scan_x_nm"], 0, meta["scan_y_nm"]]
-        keys = [k2 for k2 in maps if np.isfinite(maps[k2]).any()]
-        fig, axes = plt.subplots(2, (len(keys) + 1) // 2, figsize=(6 * ((len(keys) + 1) // 2), 11))
-        for ax, key in zip(axes.ravel(), keys):
-            arr = maps[key]
-            v0, v1 = np.nanpercentile(arr, [2, 98])
-            im = ax.imshow(arr, origin="lower", extent=extent, cmap="viridis", vmin=v0, vmax=v1)
-            ax.set_title(key); plt.colorbar(im, ax=ax)
+        keys = [kk for kk in maps if np.isfinite(maps[kk]).any()]
+        extent = [0, data.scan_x_nm, 0, data.scan_y_nm]
+        fig, axes = plt.subplots(2, (len(keys) + 1) // 2,
+                                 figsize=(6 * ((len(keys) + 1) // 2), 11))
+        for ax, kk in zip(axes.ravel(), keys):
+            v0, v1 = np.nanpercentile(maps[kk], [2, 98])
+            im = ax.imshow(maps[kk], origin="lower", extent=extent,
+                           cmap="viridis", vmin=v0, vmax=v1)
+            ax.set_title(kk); plt.colorbar(im, ax=ax)
         fig.tight_layout()
         fig.savefig(os.path.join(out, base + "_cartes.png"), dpi=120)
         plt.close(fig)
-        if np.isfinite(jkr).any():
-            fig, ax = plt.subplots(figsize=(9, 5.5))
-            ev = jkr[np.isfinite(jkr)]
-            top = np.nanpercentile(ev, 99)
-            n, bins = np.histogram(ev, bins=120, range=(0, top))
-            bc = (bins[:-1] + bins[1:]) / 2
-            sm = np.convolve(n, np.ones(7) / 7, mode="same")
-            ax.fill_between(bc, sm, alpha=.6)
-            for name, mz, c in [("zone haute", zone_hard.ravel(), "#d62728"),
-                                ("zone basse", zone_soft.ravel(), "#1f77b4")]:
-                hst, _ = np.histogram(jkr[mz][np.isfinite(jkr[mz])], bins=120, range=(0, top))
-                ax.plot(bc, np.convolve(hst, np.ones(7) / 7, mode="same"), color=c,
-                        label="%s (méd %.2f)" % (name, np.nanmedian(jkr[mz])))
-            ax.set_xlabel("Module JKR (GPa)")
-            ax.axvline(np.median(ev), color="k", ls="--", label="médiane %.2f" % np.median(ev))
-            ax.legend(); ax.set_title("Module JKR — histogramme par zone")
-            fig.tight_layout()
-            fig.savefig(os.path.join(out, base + "_histo_jkr.png"), dpi=120)
-            plt.close(fig)
     except ImportError:
         print("  [avertissement] matplotlib absent : pas de PNG")
 
-    # --- métadonnées ---
+    m = data.meta
     with open(os.path.join(out, base + "_metadata.txt"), "w", encoding="utf-8") as f:
         f.write("pfc2maps v%s (EN DÉVELOPPEMENT) — %s\n" % (__version__, base))
         f.write("fichier : %s (%d octets)\n\n" % (args.pfc, os.path.getsize(args.pfc)))
-        f.write("[header]\nscan %g x %g nm | %d x %d px\n"
-                % (meta["scan_x_nm"], meta["scan_y_nm"], meta["xres"], meta["yres"]))
-        f.write("img_offset %d | cap_offset %d | scan rate %s | frame %s\n\n"
-                % (meta["img_offset"], meta["cap_offset"], meta.get("scan_rate"), meta.get("frame_dir")))
-        f.write("[calibrations]\nR=%.1f nm | nu=%.2f | k=%.3f N/m | HSDC %.1f uV/LSB\n"
-                % (R_TIP, NU, k, DEFAULTS["hsvc_uv_per_lsb"]))
-        f.write("amplitude PFT %.1f nm (HYPOTHÈSE p-p, à valider)\n\n" % amp)
-        f.write("[topographie]\nh_rel min %.1f max %.1f nm (offset absolu %d nm)\n\n"
-                % (h_rel.min(), h_rel.max(), DEFAULTS["abs_offset_nm"]))
+        f.write("[header]\nscan %g x %g nm | %d x %d px | rate %s | angle %s | frame %s\n"
+                % (m["scan_x_nm"], m["scan_y_nm"], m["xres"], m["yres"],
+                   m.get("scan_rate"), m.get("scan_angle"), m.get("frame_dir")))
+        f.write("img_offset %d | cap_offset %d\n\n" % (m["img_offset"], m["cap_offset"]))
+        f.write("[pointe]\nR=%.1f nm | demi-angle %.3f rad | k=%.3f N/m | %s\n"
+                % (data.R, DEFAULTS["tip_half_angle_rad"], data.k, m.get("cantilever") or "?"))
+        f.write("[surface]\nnu=%.2f | %s\n\n" % (data.nu, m.get("sample") or "?"))
+        f.write("amplitude PFT %.1f nm (HYPOTHÈSE p-p, à valider)\n\n" % data.amp)
+        f.write("[topographie]\nh_rel min %.1f max %.1f nm\n\n" % (data.h_rel.min(), data.h_rel.max()))
         f.write("[métriques médianes]\npic %.2f nN | pull-off %.2f nN | snap-in %.2f nN | dissipation %.1f nN·nm\n"
-                % (np.median(F_pk), np.median(F_po), np.median(F_si), np.median(diss)))
-        f.write("DMT %.2f GPa" % np.nanmedian(dmt))
-        if np.isfinite(jkr).any():
-            f.write(" | JKR %.2f GPa (zones : haute %.2f / basse %.2f)"
-                    % (np.nanmedian(jkr), np.nanmedian(jkr[zone_hard.ravel()]), np.nanmedian(jkr[zone_soft.ravel()])))
+                % (np.median(data.F_pk), np.median(data.F_po), np.median(data.F_si), np.median(data.diss)))
+        f.write("Hertz %.2f | DMT %.2f | Sneddon %.2f GPa"
+                % (np.nanmedian(maps["module_hertz"]), np.nanmedian(maps["module_dmt"]),
+                   np.nanmedian(maps["module_sneddon"])))
+        if jkr is not None:
+            f.write(" | JKR %.2f GPa" % np.nanmedian(jkr))
         f.write("\n")
     print("  -> sorties dans %s/" % out)
 
