@@ -4,7 +4,7 @@
 pfc2maps — décodeur de fichiers .pfc (PeakForce QNM Capture, Bruker NanoScope 10)
 ================================================================================
 
-EN DÉVELOPPEMENT / DEBUG — v0.2.1-dev
+EN DÉVELOPPEMENT / DEBUG — v0.2.2-dev
 Validé sur un seul fichier de référence à ce jour (voir README, section Statut).
 Les hypothèses non validées sont marquées "HYPOTHÈSE" dans le code.
 
@@ -29,7 +29,7 @@ import argparse
 
 import numpy as np
 
-__version__ = "0.2.1-dev"
+__version__ = "0.2.2-dev"
 
 DEFAULTS = {
     "tip_radius_nm": 32.0,       # R (pointe RTESPA-300-30)
@@ -263,6 +263,9 @@ def fit_jkr(F, z, i_pk, i_po, k):
         F = 6·pi·W·R·(x^3 - x^1.5),  delta = S·(x^2 - 2/3·sqrt(x))
         x = a/a0, a0^3 = 9·pi·W·R^2/(2E*), S = a0^2/R
     W par pull-off : F_po = -3·pi·W·R/2. Grille (E*, point de contact).
+    OPTIMISÉ v0.2.2 : passe grossière réduite (12 E* x 7 delta = 84 evals)
+    puis raffinages ALTERNÉS par courbe (E* autour du best, delta autour du
+    best) au lieu du produit complet 26x11 + 72x11 (≈10x plus rapide).
     (idx, E GPa, W J/m²)"""
     idx, d, Fseg, F_po = retract_segments(F, z, i_pk, i_po, k)
     W = 2.0 * np.abs(F_po) / (3 * np.pi * R_TIP)
@@ -276,23 +279,57 @@ def fit_jkr(F, z, i_pk, i_po, k):
         w = ((u - dfun[j - 1]) / (dfun[j] - dfun[j - 1])).astype(np.float32)
         return (ffun[j - 1] + w * (ffun[j] - ffun[j - 1])).astype(np.float32)
 
-    best = np.full(len(idx), np.float32(np.inf)); bE = np.zeros(len(idx))
+    def sse(Est, Dl):
+        # Est scalaire OU par-courbe ; Dl scalaire OU par-courbe
+        Est = np.asarray(Est, dtype=np.float64)
+        Dl = np.asarray(Dl, dtype=np.float32)
+        if Dl.ndim == 1:
+            Dl = Dl[:, None]
+        Ssc = ((9 * np.pi * W * R_TIP ** 2 / (2.0 * Est)) ** (2.0 / 3.0) / R_TIP).astype(np.float32)
+        u = (d + Dl) / Ssc[:, None]
+        Fp = F6[:, None] * interp_f(u)
+        return np.nanmean((Fp - Fseg) ** 2, axis=1)
 
-    def sweep(Estars, Deltas):
+    nc = len(idx)
+    best = np.full(nc, np.float32(np.inf))
+    bE = np.zeros(nc); bD = np.zeros(nc)
+
+    def try_E(r):
+        # E* = best x ratio, delta = best (descente par coordonnees)
         nonlocal best, bE
-        for Est in Estars:
-            Ssc = ((9 * np.pi * W * R_TIP ** 2 / (2 * Est)) ** (2.0 / 3.0) / R_TIP).astype(np.float32)
-            for Dl in Deltas:
-                Fp = F6[:, None] * interp_f((d + np.float32(Dl)) / Ssc[:, None])
-                c = np.nanmean((Fp - Fseg) ** 2, axis=1)
-                m = c < best
-                best[m] = c[m]; bE[m] = Est
+        Est = np.clip(bE * r, 0.15, 80.0)
+        c = sse(Est, bD)
+        m = c < best
+        best[m] = c[m]; bE[m] = Est[m]
 
-    Dg = np.linspace(0.0, 3.0, 11)
-    sweep(np.geomspace(0.2, 40, 26), Dg)
-    best0, bE0 = best.copy(), bE.copy()
-    sweep(np.unique(np.clip(bE[:, None] * np.geomspace(0.7, 1.4, 9), 0.15, 80).ravel()), Dg)
-    bE = np.where(best < best0, bE, bE0)
+    def try_D(dd):
+        nonlocal best, bD
+        Dl = np.clip(bD + dd, 0.0, 3.0)
+        c = sse(bE, Dl)
+        m = c < best
+        best[m] = c[m]; bD[m] = Dl[m]
+
+    # passe 1 : grille grossiere 12 E* x 7 delta (vs 26x11 avant)
+    for Est in np.geomspace(0.2, 40, 12):
+        for Dl in np.linspace(0.0, 3.0, 7):
+            c = sse(Est, Dl)
+            m = c < best
+            best[m] = c[m]; bE[m] = Est; bD[m] = Dl
+    # passes 2+ : descente alternee (E* puis delta), pas de plus en plus fins
+    for r in (0.60, 0.75, 0.87, 0.93, 1.08, 1.15, 1.33, 1.68):
+        try_E(r)
+    for dd in (-0.75, -0.25, 0.25, 0.75):
+        try_D(dd)
+    for r in (0.90, 0.95, 1.05, 1.10):
+        try_E(r)
+    for dd in (-0.12, -0.04, 0.04, 0.12):
+        try_D(dd)
+    for r in (0.97, 0.985, 1.015, 1.03):
+        try_E(r)
+    for dd in (-0.02, -0.007, 0.007, 0.02):
+        try_D(dd)
+    for r in (0.99, 0.995, 1.005, 1.01):
+        try_E(r)
     return idx, bE * (1 - NU ** 2), W
 
 

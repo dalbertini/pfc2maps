@@ -3,7 +3,7 @@
 """
 pfc2maps — interface de travail (Tkinter, zéro dépendance en plus)
 ================================================================
-EN DÉVELOPPEMENT / DEBUG — v0.2.1-dev
+EN DÉVELOPPEMENT / DEBUG — v0.2.2-dev
 
     python pfc2maps_gui.py
 
@@ -18,6 +18,7 @@ EN DÉVELOPPEMENT / DEBUG — v0.2.1-dev
 import os
 import queue
 import threading
+import time
 import traceback
 
 import tkinter as tk
@@ -28,6 +29,18 @@ import numpy as np
 import pfc2maps as p2m
 
 __version__ = p2m.__version__
+
+LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pfc2maps_gui.log")
+
+
+def log(msg):
+    """Journal d'erreurs a cote du script : si l'interface parait figee,
+    tout est trace ici (pfc2maps_gui.log)."""
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except OSError:
+        pass
 
 COLORMAPS = {"topo": "afmhot", "adhesion": "cividis", "module": "viridis"}
 
@@ -128,27 +141,45 @@ class Gui(object):
 
     # ------------------------------------------------------- tâche de fond
     def _run_bg(self, fn, done_label):
+        if getattr(self, "busy", False):
+            self.lbl_state.config(text="un calcul est déjà en cours…", foreground="#a70")
+            return
+        self.busy = True
+        t0 = time.time()
+
         def worker():
             try:
                 res = fn()
-                self.q.put(("ok", done_label, res))
+                self.q.put(("ok", "%s (%.1f s)" % (done_label, time.time() - t0), res))
             except Exception:
                 self.q.put(("err", done_label, traceback.format_exc()))
         self.pb.start(12)
+        self.lbl_state.config(text=done_label + "… en cours", foreground="#a70")
         threading.Thread(target=worker, daemon=True).start()
 
     def _poll(self):
+        # BOUCLE INVIOLABLE : toute exception dans un traitement est affichee
+        # ET journalisee, et la boucle est TOUJOURS reprogrammee. (bug v0.2.1 :
+        # une exception ici tuait la surveillance silencieusement -> les fits
+        # finissaient mais rien ne s'affichait jamais.)
         try:
             while True:
                 kind, label, payload = self.q.get_nowait()
                 self.pb.stop()
-                if kind == "err":
-                    self.lbl_state.config(text="ERREUR", foreground="#c00")
-                    messagebox.showerror("pfc2maps", label + "\n\n" + payload[-1500:])
-                else:
-                    self.lbl_state.config(text=label, foreground="#0a7")
-                    if payload:
-                        payload()
+                self.busy = False
+                try:
+                    if kind == "err":
+                        self.lbl_state.config(text="ERREUR", foreground="#c00")
+                        log("ERREUR (%s) :\n%s" % (label, payload))
+                        messagebox.showerror("pfc2maps", label + "\n\n" + payload[-1500:])
+                    else:
+                        self.lbl_state.config(text=label, foreground="#0a7")
+                        if payload:
+                            payload()
+                except Exception:
+                    tb = traceback.format_exc()
+                    log("ERREUR GUI (traitement du résultat '%s') :\n%s" % (label, tb))
+                    messagebox.showerror("pfc2maps — erreur interne", tb[-1500:])
         except queue.Empty:
             pass
         self.root.after(200, self._poll)
@@ -160,6 +191,7 @@ class Gui(object):
             filetypes=[("Fichiers PeakForce Capture", "*.pfc"), ("Tous", "*.*")])
         if not path:
             return
+        log("ouverture de " + path)
         self.lbl_file.config(text=os.path.basename(path))
         self.lbl_state.config(text="décodage…", foreground="#a70")
         self.fit_cache.clear()
@@ -302,6 +334,7 @@ class Gui(object):
 
 
 def main():
+    log("démarrage pfc2maps_gui v%s" % __import__("pfc2maps").__version__)
     root = tk.Tk()
     Gui(root)
     root.mainloop()
