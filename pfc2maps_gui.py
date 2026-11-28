@@ -31,6 +31,11 @@ __version__ = p2m.__version__
 
 COLORMAPS = {"topo": "afmhot", "adhesion": "cividis", "module": "viridis"}
 
+# Marges par défaut (réglages validés par David dans le Subplot config tool,
+# arrondis) : appliquées à chaque dessin, identiques pour tous les fichiers.
+LAYOUT = {"left": 0.03, "bottom": 0.12, "right": 0.90,
+          "top": 0.92, "wspace": 0.25, "hspace": 0.19}
+
 
 class Gui(object):
     def __init__(self, root):
@@ -255,7 +260,7 @@ class Gui(object):
         self._apply_zscale()
         self._imshow(self.axs[1], d.map_of("adhesion"), "Adhésion (pull-off)", "nN", COLORMAPS["adhesion"])
         self._draw_avg_curve()
-        self.fig.tight_layout(pad=1.2)
+        self.fig.subplots_adjust(**LAYOUT)
         self.on_model_change()
         self.canvas.draw()
 
@@ -278,7 +283,7 @@ class Gui(object):
         self.lbl_stats.config(text=(self.lbl_stats.cget("text")
                                     + "\n%s : méd %.2f GPa (%d/%d fits)"
                                     % (model, np.nanmedian(E), np.isfinite(E).sum(), E.size)))
-        self.fig.tight_layout(pad=1.2)
+        self.fig.subplots_adjust(**LAYOUT)
         self.canvas.draw()
 
     def _draw_avg_curve(self):
