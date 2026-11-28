@@ -274,17 +274,19 @@ class Gui(object):
                      np.median(d.F_si), np.median(d.diss))))
 
     def _imshow(self, ax, arr, title, unit, cmap):
-        """UNE SEULE colorbar par axe : on retire l'ancienne avant d'en
-        recréer une (sinon elles s'empilent et l'axe rétrécit à chaque fit)."""
+        """UNE SEULE colorbar par axe, crée au premier dessin puis MISE À JOUR
+        (update_normal). On ne fait jamais cb.remove() : cette méthode plante
+        sur certaines versions de matplotlib (AttributeError set_subplotspec)."""
         ax.clear(); ax.set_axis_off()
         v0, v1 = np.nanpercentile(arr, [2, 98])
         im = ax.imshow(arr, origin="lower", cmap=cmap, vmin=v0, vmax=v1)
         ax.set_title(title, fontsize=10)
         if ax in self.cbs:
-            self.cbs[ax].remove()
-        cb = self.fig.colorbar(im, ax=ax, fraction=0.046, pad=0.02)
-        self.cbs[ax] = cb
-        cb.ax.set_xlabel(unit, fontsize=8)
+            self.cbs[ax].update_normal(im)
+        else:
+            cb = self.fig.colorbar(im, ax=ax, fraction=0.046, pad=0.02)
+            self.cbs[ax] = cb
+        self.cbs[ax].ax.set_xlabel(unit, fontsize=8)
         return im
 
     def _draw_all(self):
