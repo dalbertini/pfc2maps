@@ -221,7 +221,8 @@ def retract_segments(F, z, i_pk, i_po, k, span_max=40):
 
 
 def fit_dmt(F, z, i_pk, i_po, k):
-    """DMT : F = a + b·delta^1.5, E* = 0.75·b/sqrt(R). (idx, E GPa, R²)"""
+    """DMT : F = a + b·delta^1.5, E* = 0.75·b/sqrt(R). (idx, E GPa, R²)
+    Remplit aussi LAST_DMT_DIAG : rejets par raison (pente/profondeur/R²)."""
     idx, d, Fseg, _ = retract_segments(F, z, i_pk, i_po, k)
     xv = np.power(np.maximum(d, 0), 1.5)
     with np.errstate(invalid="ignore"):
@@ -229,7 +230,14 @@ def fit_dmt(F, z, i_pk, i_po, k):
         b = np.nansum((xv - mx[:, None]) * (Fseg - my[:, None]), axis=1) / np.nansum((xv - mx[:, None]) ** 2, axis=1)
         r2 = 1 - np.nansum((Fseg - (my - b * mx)[:, None] - b[:, None] * xv) ** 2, axis=1) / \
             np.nansum((Fseg - my[:, None]) ** 2, axis=1)
-    good = (b > 0) & (np.nanmax(xv, axis=1) > 0.4 ** 1.5) & (r2 > 0.8)
+    good = (b > 0) & (np.nanmax(xv, axis=1) > 0.4 ** 1.5) & (r2 > R2_MIN)
+    # diagnostic des rejets (rempli a chaque fit, lu par l'interface)
+    LAST_DMT_DIAG.clear()
+    LAST_DMT_DIAG.update(total=F.shape[0], ok=int(good.sum()),
+                          invalide=int(F.shape[0] - len(idx)),
+                          pente=int(np.count_nonzero(~(b > 0))),
+                          profondeur=int(np.count_nonzero(np.nanmax(xv, axis=1) <= 0.4 ** 1.5)),
+                          r2=int(np.count_nonzero(r2 <= R2_MIN)))
     return idx[good], (0.75 * b[good] / np.sqrt(R_TIP)) * (1 - NU ** 2), r2[good]
 
 
@@ -385,6 +393,8 @@ def write_gwy(path, channels, xreal_m, yreal_m):
 # ---------------------------------------------------------------------------
 R_TIP = DEFAULTS["tip_radius_nm"]
 NU = DEFAULTS["poisson"]
+R2_MIN = 0.80            # seuil de qualité DMT, modifiable dans l'interface
+LAST_DMT_DIAG = {}      # rempli a chaque fit DMT : total/ok + rejets par raison
 TIP_HALF_ANGLE = DEFAULTS["tip_half_angle_rad"]
 
 

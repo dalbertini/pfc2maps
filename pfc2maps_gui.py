@@ -154,6 +154,17 @@ class Gui(object):
         ttk.Label(left, text="ν par défaut 0.30, modifiable à tout moment.\nv0.3 : un ν PAR ZONE (ex. 0.30 / 0.50)",
                   style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
 
+        # --- Seuil R² DMT (rejets) -------------------------------------------
+        sect("Fit DMT — seuil de qualité R² min")
+        rr = ttk.Frame(left, style="Panel.TFrame"); rr.pack(fill="x", padx=12, pady=(0, 2))
+        self.ent_r2 = ttk.Entry(rr, width=8, font=("Consolas", 11, "bold"))
+        self.ent_r2.insert(0, "0.80")
+        self.ent_r2.pack(side="left", padx=(0, 8))
+        ttk.Button(rr, text="Appliquer (recalcule DMT)",
+                   command=self.apply_r2).pack(side="left")
+        ttk.Label(left, text="R² < seuil → point rejeté (transparent sur la carte).\nBaisser le seuil accepte plus de points, au prix de la fiabilité.",
+                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
+
         sect("Échelle Z topo (nm)")
         zr = ttk.Frame(left, style="Panel.TFrame"); zr.pack(fill="x", padx=12)
         self.scl_min = tk.Scale(zr, from_=0, to=850, orient="horizontal", length=115,
@@ -311,6 +322,23 @@ class Gui(object):
         self._fill_meta()
         self.on_model_change()
 
+    def apply_r2(self):
+        """Seuil R² DMT modifiable : met à jour R2_MIN puis invalide les fits."""
+        if self.data is None:
+            messagebox.showinfo("pfc2maps", "Ouvre d'abord un .pfc")
+            return
+        try:
+            r2 = float(self.ent_r2.get().replace(",", "."))
+        except ValueError:
+            messagebox.showerror("pfc2maps", "R² invalide : %r" % self.ent_r2.get())
+            return
+        if not (0.0 <= r2 <= 1.0):
+            messagebox.showerror("pfc2maps", "R² doit être entre 0 et 1")
+            return
+        p2m.R2_MIN = r2
+        self.fit_cache.clear()
+        self.on_model_change()
+
     def copy_header(self):
         if self.data is None:
             return
@@ -400,9 +428,17 @@ class Gui(object):
 
     def _draw_module(self, E, model):
         self._imshow(self.axs[2], E, "Module (%s)" % model, "GPa", COLORMAPS["module"])
+        extra = ""
+        if model == "DMT" and getattr(p2m, "LAST_DMT_DIAG", {}).get("total"):
+            dg = p2m.LAST_DMT_DIAG
+            rej = dg["total"] - dg["ok"]
+            extra = ("\nDMT rejets : %d/%d px (%.1f %%) — R² %d | pente %d |"
+                      " prof. %d | courbe invalide %d"
+                      % (rej, dg["total"], 100.0 * rej / dg["total"],
+                         dg["r2"], dg["pente"], dg["profondeur"], dg["invalide"]))
         self.lbl_stats.config(text=(self.lbl_stats.cget("text")
-                                    + "\n%s : méd %.2f GPa (%d/%d fits)"
-                                    % (model, np.nanmedian(E), np.isfinite(E).sum(), E.size)))
+                                    + "\n%s : méd %.2f GPa (%d/%d fits)" % (model, np.nanmedian(E), np.isfinite(E).sum(), E.size)
+                                    + extra))
         self.fig.subplots_adjust(**LAYOUT)
         self.canvas.draw()
 
