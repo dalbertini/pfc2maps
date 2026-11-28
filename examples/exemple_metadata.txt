@@ -1,0 +1,20 @@
+Exemple de sortie pfc2maps (fichier de référence : 20251126_map_dajs_Tcal_Ech251125-2.0_00012.pfc, 67 451 968 octets) :
+
+pfc2maps v0.1.0-dev (EN DÉVELOPPEMENT) — 20251126_map_dajs_Tcal_Ech251125-2.0_00012
+[header]
+scan 269.531 x 269.531 nm | 256 x 256 px
+img_offset 80960 | cap_offset 343104 | scan rate 0.49952 | frame Up
+
+[calibrations]
+R=32.0 nm | nu=0.30 | k=35.308 N/m | HSDC 62.5 uV/LSB
+amplitude PFT 35.0 nm (HYPOTHÈSE p-p, à valider)
+
+[topographie]
+h_rel min 0.0 max 677.3 nm (offset absolu 5900 nm)
+
+[métriques médianes]
+pic 14.82 nN | pull-off -7.75 nN | snap-in -9.33 nN
+DMT 4.48 GPa | JKR 3.67 GPa (zones : haute 5.10 / basse 2.73)
+
+Valeurs de référence obtenues lors du développement (fit JKR branche retour,
+correction de déflexion, W par pull-off). Voir README, section Statut.

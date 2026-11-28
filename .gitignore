@@ -1,0 +1,13 @@
+# Données de mesure — JAMAIS versionner
+*.pfc
+*.spm
+*.gwy
+*.txt.b64
+
+# Sorties pfc2maps
+*_pfc2maps/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
