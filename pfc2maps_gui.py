@@ -107,7 +107,7 @@ class Gui(object):
         inner = ttk.Frame(top, style="Panel.TFrame"); inner.pack(fill="x", padx=12, pady=8)
         ttk.Label(inner, text="pfc2maps", style="Title.TLabel",
                   font=("Segoe UI", 13, "bold")).pack(side="left")
-        ttk.Label(inner, text="  v%s" % __version, style="Title.TLabel",
+        ttk.Label(inner, text="  v%s" % __version__, style="Title.TLabel",
                   font=("Segoe UI", 10)).pack(side="left", pady=(3, 0))
         ttk.Label(inner, text="EN DÉVELOPPEMENT / DEBUG", foreground=WARN,
                   background=PANEL, font=("Segoe UI", 8, "bold")
@@ -207,7 +207,7 @@ class Gui(object):
                                  "Module", "Courbe moyenne")):
             self.axs[i].set_title(ttl, fontsize=10, color=FG)
             self.axs[i].set_axis_off()
-        self.fig.text(0.995, 0.003, "pfc2maps v%s — EN DÉVELOPPEMENT" % __version,
+        self.fig.text(0.995, 0.003, "pfc2maps v%s — EN DÉVELOPPEMENT" % __version__,
                       ha="right", va="bottom", fontsize=7, color=MUTED)
 
     def _run_bg(self, fn, done_label):
