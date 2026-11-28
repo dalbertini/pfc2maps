@@ -36,7 +36,7 @@ DEFAULTS = {
     "poisson": 0.3,              # nu échantillon (hypothèse polymère)
     "hsvc_uv_per_lsb": 62.5,     # HSDC µV/LSB
     "force_scale_nn_per_v": 1319.88,
-    "pft_amplitude_nm": 35.0,    # HYPOTHÈSE crête-à-crête, à valider !
+    "pft_amplitude_nm": 70.0,    # p-p réel (header NanoScope = DEMI-amplitude, x2 à la lecture)
     "spring_constant": 35.308,   # k, N/m
     "abs_offset_nm": 5900.0,     # fenêtre couleur NanoScope
     "tip_half_angle_rad": 0.436332,   # demi-angle 25 degrés (Sneddon)
@@ -411,7 +411,7 @@ class PfcData(object):
         TIP_HALF_ANGLE = self.meta.get("tip_half_angle_rad", DEFAULTS["tip_half_angle_rad"])
         self.R = R_TIP; self.nu = NU
         self.k = self.meta.get("spring_constant", DEFAULTS["spring_constant"])
-        self.amp = self.meta.get("pft_amplitude_nm", DEFAULTS["pft_amplitude_nm"])
+        self.amp = 2.0 * float(self.meta.get("pft_amplitude_nm", 35.0))  # header = demi-amplitude !
         _, self.h_rel = read_height(path, self.meta)
         self.scan_x_nm = self.meta["scan_x_nm"]; self.scan_y_nm = self.meta["scan_y_nm"]
         self.xres = self.meta["xres"]; self.yres = self.meta["yres"]
@@ -454,7 +454,7 @@ def main(argv=None):
     ap.add_argument("--outdir", default=None)
     ap.add_argument("--no-jkr", action="store_true", help="passer le fit JKR (long)")
     ap.add_argument("--amplitude", type=float, default=None,
-                    help="amplitude PFT p-p en nm (HYPOTHÈSE 35 par défaut)")
+                    help="amplitude PFT p-p en nm (défaut : 2x la demi-amplitude du header)")
     args = ap.parse_args(argv)
 
     base = os.path.splitext(os.path.basename(args.pfc))[0]
@@ -524,7 +524,7 @@ def main(argv=None):
         f.write("[pointe]\nR=%.1f nm | demi-angle %.3f rad | k=%.3f N/m | %s\n"
                 % (data.R, DEFAULTS["tip_half_angle_rad"], data.k, m.get("cantilever") or "?"))
         f.write("[surface]\nnu=%.2f | %s\n\n" % (data.nu, m.get("sample") or "?"))
-        f.write("amplitude PFT %.1f nm (HYPOTHÈSE p-p, à valider)\n\n" % data.amp)
+        f.write("amplitude PFT %.1f nm (p-p, = 2x demi-amplitude header)\n\n" % data.amp)
         f.write("[topographie]\nh_rel min %.1f max %.1f nm\n\n" % (data.h_rel.min(), data.h_rel.max()))
         f.write("[métriques médianes]\npic %.2f nN | pull-off %.2f nN | snap-in %.2f nN | dissipation %.1f nN·nm\n"
                 % (np.median(data.F_pk), np.median(data.F_po), np.median(data.F_si), np.median(data.diss)))

@@ -352,7 +352,7 @@ class Gui(object):
         def g(k, dflt="?"):
             return m.get(k) or dflt
         txt = ("FICHIER\n  %s\n\nPOINTE\n  levier : %s\n  R : %.1f nm\n"
-               "  demi-angle : %.0f deg\n  k : %.3f N/m\n  amplitude PFT : %.1f nm (HYP. p-p)\n\n"
+               "  demi-angle : %.0f deg\n  k : %.3f N/m\n  amplitude PFT : %.1f nm (p-p = 2x demi-amp.)\n\n"
                "SURFACE\n  échantillon : %s\n  Poisson : %.2f (modifiable ci-dessous)\n\n"
                "ACQUISITION\n  scan : %.3f x %.3f nm, %d x %d px\n  rate : %s | angle : %s | frame : %s\n"
                ) % (
