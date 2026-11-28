@@ -4,7 +4,7 @@
 pfc2maps — décodeur de fichiers .pfc (PeakForce QNM Capture, Bruker NanoScope 10)
 ================================================================================
 
-EN DÉVELOPPEMENT / DEBUG — v0.2.0-dev
+EN DÉVELOPPEMENT / DEBUG — v0.2.1-dev
 Validé sur un seul fichier de référence à ce jour (voir README, section Statut).
 Les hypothèses non validées sont marquées "HYPOTHÈSE" dans le code.
 
@@ -29,7 +29,7 @@ import argparse
 
 import numpy as np
 
-__version__ = "0.2.0-dev"
+__version__ = "0.2.1-dev"
 
 DEFAULTS = {
     "tip_radius_nm": 32.0,       # R (pointe RTESPA-300-30)
@@ -112,6 +112,18 @@ def parse_metadata(path):
     for hk, mk in [("Cantilever", "cantilever"), ("Tip", "tip"),
                    ("Sample", "sample"), ("Operator", "operator")]:
         meta[mk] = header_value(header, hk)
+    # Modèle de pointe : clés vues selon les versions NanoScope, sinon famille
+    # connue (RTESPA, ScanAsyst, MLCT, TAP...) directement dans le header.
+    if not meta.get("cantilever"):
+        m2 = re.search(r"@\d+:\s*Probe Type\s*:\s*([^\r\n]+)", header, re.I) \
+            or re.search(r"Probe Type\s*:?\s*([^\r\n]+)", header, re.I)
+        if m2:
+            meta["cantilever"] = m2.group(1).strip()
+        else:
+            m2 = re.search(r"\b(RTESPA[\w\-]*|ScanAsyst[\w\-]*|MLCT[\w\-]*|TAP\d+[\w\-]*)",
+                           header, re.I)
+            if m2:
+                meta["cantilever"] = m2.group(0)
     return meta
 
 

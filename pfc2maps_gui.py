@@ -3,7 +3,7 @@
 """
 pfc2maps — interface de travail (Tkinter, zéro dépendance en plus)
 ================================================================
-EN DÉVELOPPEMENT / DEBUG — v0.2.0-dev
+EN DÉVELOPPEMENT / DEBUG — v0.2.1-dev
 
     python pfc2maps_gui.py
 
@@ -11,7 +11,9 @@ EN DÉVELOPPEMENT / DEBUG — v0.2.0-dev
 * Panneau métadonnées : pointe + surface
 * Cartes : topographie, adhésion, module
 * Choix du modèle de fit : Hertz / DMT / Sneddon / JKR
-* Roadmap v0.3 : zones dessinées à la main, un modèle par zone
+* Curseurs d'échelle Z de la topographie (désaturation)
+* Coefficient de Poisson modifiable (défaut 0.30)
+* Roadmap v0.3 : zones dessinées à la main, un modèle ET un Poisson par zone
 """
 import os
 import queue
@@ -34,10 +36,11 @@ class Gui(object):
     def __init__(self, root):
         self.root = root
         root.title("pfc2maps v%s — EN DÉVELOPPEMENT (debug)" % __version__)
-        root.geometry("1250x820")
+        root.geometry("1300x850")
         self.q = queue.Queue()
         self.data = None          # p2m.PfcData
         self.fit_cache = {}       # modele -> carte
+        self.cbs = {}             # ax -> colorbar (une seule par axe !)
         self._build()
         self._poll()
 
@@ -48,6 +51,7 @@ class Gui(object):
         self.lbl_file = ttk.Label(top, text="aucun fichier", foreground="#555")
         self.lbl_file.pack(side="left", padx=10)
         self.pb = ttk.Progressbar(top, mode="indeterminate", length=160)
+        self.pb.pack(side="right", padx=4)
         self.lbl_state = ttk.Label(top, text="", foreground="#0a7")
         self.lbl_state.pack(side="right")
 
@@ -55,26 +59,55 @@ class Gui(object):
         left = ttk.Frame(body, width=330); left.pack(side="left", fill="y", padx=(0, 8))
         left.pack_propagate(False)
         ttk.Label(left, text="Métadonnées", font=("", 11, "bold")).pack(anchor="w", pady=(6, 2))
-        self.txt_meta = tk.Text(left, height=18, width=44, font=("Consolas", 9), bg="#f7f7f7")
+        self.txt_meta = tk.Text(left, height=17, width=44, font=("Consolas", 9), bg="#f7f7f7")
         self.txt_meta.pack(fill="x")
+        ttk.Button(left, text="Copier le header (debug)",
+                   command=self.copy_header).pack(anchor="w", pady=(4, 0))
+
+        # --- Poisson modifiable -------------------------------------------
+        po = ttk.Frame(left); po.pack(fill="x", pady=(8, 0))
+        ttk.Label(po, text="Poisson ν :", font=("", 10, "bold")).pack(side="left")
+        self.ent_nu = ttk.Entry(po, width=7); self.ent_nu.insert(0, "0.30")
+        self.ent_nu.pack(side="left", padx=5)
+        ttk.Button(po, text="Appliquer (recalcule)", command=self.apply_nu).pack(side="left")
+        ttk.Label(left, foreground="#a30",
+                  text="ν par défaut 0.30 ; modifiable à tout moment.\n(v0.3 : un ν PAR ZONE, ex. 0.30 / 0.50)"
+                  ).pack(anchor="w", pady=(2, 0))
+
+        # --- Échelle Z topo ------------------------------------------------
+        ttk.Label(left, text="Échelle Z topo (percentiles)",
+                  font=("", 10, "bold")).pack(anchor="w", pady=(10, 0))
+        zr = ttk.Frame(left); zr.pack(fill="x")
+        ttk.Label(zr, text="min %").pack(side="left")
+        self.scl_min = tk.Scale(zr, from_=0, to=50, orient="horizontal", length=110,
+                                value=2, command=self.on_zscale, showvalue=0)
+        self.scl_min.pack(side="left", padx=4)
+        ttk.Label(zr, text="max %").pack(side="left", padx=(6, 0))
+        self.scl_max = tk.Scale(zr, from_=50, to=100, orient="horizontal", length=110,
+                               value=98, command=self.on_zscale, showvalue=0)
+        self.scl_max.pack(side="left", padx=4)
+        self.lbl_zrange = ttk.Label(left, text="", font=("Consolas", 8))
+        self.lbl_zrange.pack(anchor="w")
+
+        # --- Modèles --------------------------------------------------------
         ttk.Label(left, text="Modèle de fit (branche retour)",
-                  font=("", 11, "bold")).pack(anchor="w", pady=(10, 2))
+                  font=("", 11, "bold")).pack(anchor="w", pady=(8, 2))
         self.model = tk.StringVar(value="DMT")
         for m in ("Hertz", "DMT", "Sneddon", "JKR"):
             ttk.Radiobutton(left, text=m + (" (long)" if m == "JKR" else ""),
                             variable=self.model, value=m,
                             command=self.on_model_change).pack(anchor="w")
         ttk.Label(left, foreground="#a30",
-                  text="(v0.3 : zones à dessiner à la main,\nun modèle par zone)").pack(anchor="w", pady=8)
+                  text="(v0.3 : zones à dessiner à la main,\nun modèle par zone)").pack(anchor="w", pady=6)
         self.lbl_stats = ttk.Label(left, text="", font=("Consolas", 9), justify="left")
-        self.lbl_stats.pack(anchor="w", pady=8)
+        self.lbl_stats.pack(anchor="w", pady=4)
 
         right = ttk.Frame(body); right.pack(side="left", fill="both", expand=True)
         import matplotlib
         matplotlib.use("TkAgg")
         from matplotlib.figure import Figure
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
-        self.fig = Figure(figsize=(9, 6.2), dpi=100)
+        self.fig = Figure(figsize=(9, 6.4), dpi=100)
         self.axs = [self.fig.add_subplot(2, 2, i) for i in (1, 2, 3, 4)]
         self.canvas = FigureCanvasTkAgg(self.fig, master=right)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
@@ -85,7 +118,6 @@ class Gui(object):
         self.axs[1].set_title("Adhésion (pull-off)", fontsize=10)
         self.axs[2].set_title("Module", fontsize=10)
         self.axs[3].set_title("Courbe moyenne", fontsize=10)
-        self.fig.tight_layout()
 
     # ------------------------------------------------------- tâche de fond
     def _run_bg(self, fn, done_label):
@@ -124,11 +156,14 @@ class Gui(object):
         self.lbl_file.config(text=os.path.basename(path))
         self.lbl_state.config(text="décodage…", foreground="#a70")
         self.fit_cache.clear()
+        self.lbl_stats.config(text="")
 
         def load():
             data = p2m.PfcData(path)          # lecture par morceaux, thread séparé
             def done():
                 self.data = data
+                self.ent_nu.delete(0, "end")
+                self.ent_nu.insert(0, "%.2f" % data.nu)
                 self._fill_meta()
                 self._draw_all()
             return done
@@ -150,6 +185,32 @@ class Gui(object):
             return done
         self._run_bg(work, "module %s calculé" % model)
 
+    def apply_nu(self):
+        """Poisson modifiable : met à jour nu puis INVALIDE tous les fits."""
+        if self.data is None:
+            messagebox.showinfo("pfc2maps", "Ouvre d'abord un .pfc")
+            return
+        try:
+            nu = float(self.ent_nu.get().replace(",", "."))
+        except ValueError:
+            messagebox.showerror("pfc2maps", "ν invalide : %r" % self.ent_nu.get())
+            return
+        if not (0.0 < nu < 0.5):
+            messagebox.showerror("pfc2maps", "ν doit être entre 0 et 0.5")
+            return
+        self.data.nu = nu
+        p2m.NU = nu                      # utilisé par tous les fits
+        self.fit_cache.clear()           # les cartes de module sont invalidées
+        self._fill_meta()
+        self.on_model_change()
+
+    def copy_header(self):
+        if self.data is None:
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.data.meta.get("header_text", ""))
+        self.lbl_state.config(text="header copié", foreground="#0a7")
+
     # ------------------------------------------------------------- rendu
     def _fill_meta(self):
         d = self.data; m = d.meta
@@ -157,7 +218,7 @@ class Gui(object):
             return m.get(k) or dflt
         txt = ("FICHIER\n  %s\n\nPOINTE\n  levier : %s\n  R : %.1f nm\n"
                "  demi-angle : %.0f deg\n  k : %.3f N/m\n  amplitude PFT : %.1f nm (HYP. p-p)\n\n"
-               "SURFACE\n  échantillon : %s\n  Poisson : %.2f\n\n"
+               "SURFACE\n  échantillon : %s\n  Poisson : %.2f (modifiable ci-dessous)\n\n"
                "ACQUISITION\n  scan : %.3f x %.3f nm, %d x %d px\n  rate : %s | angle : %s | frame : %s\n"
                ) % (
             os.path.basename(d.path),
@@ -174,26 +235,50 @@ class Gui(object):
                      np.median(d.F_si), np.median(d.diss))))
 
     def _imshow(self, ax, arr, title, unit, cmap):
+        """UNE SEULE colorbar par axe : on retire l'ancienne avant d'en
+        recréer une (sinon elles s'empilent et l'axe rétrécit à chaque fit)."""
         ax.clear(); ax.set_axis_off()
         v0, v1 = np.nanpercentile(arr, [2, 98])
         im = ax.imshow(arr, origin="lower", cmap=cmap, vmin=v0, vmax=v1)
         ax.set_title(title, fontsize=10)
-        cb = self.fig.colorbar(im, ax=ax, fraction=0.046)
+        if ax in self.cbs:
+            self.cbs[ax].remove()
+        cb = self.fig.colorbar(im, ax=ax, fraction=0.046, pad=0.02)
+        self.cbs[ax] = cb
         cb.ax.set_xlabel(unit, fontsize=8)
+        return im
 
     def _draw_all(self):
         d = self.data
-        self._imshow(self.axs[0], d.h_rel, "Topographie (h_rel, nm)", "nm", COLORMAPS["topo"])
+        self.im_topo = self._imshow(self.axs[0], d.h_rel, "Topographie (h_rel, nm)",
+                                    "nm", COLORMAPS["topo"])
+        self._apply_zscale()
         self._imshow(self.axs[1], d.map_of("adhesion"), "Adhésion (pull-off)", "nN", COLORMAPS["adhesion"])
         self._draw_avg_curve()
+        self.fig.tight_layout(pad=1.2)
         self.on_model_change()
         self.canvas.draw()
+
+    def on_zscale(self, _evt=None):
+        if getattr(self, "im_topo", None) is None:
+            return
+        self._apply_zscale()
+        self.canvas.draw_idle()
+
+    def _apply_zscale(self):
+        p0 = self.scl_min.get(); p1 = self.scl_max.get()
+        if p0 >= p1:
+            p0 = max(0, p1 - 1)
+        v0, v1 = np.nanpercentile(self.data.h_rel, [p0, p1])
+        self.im_topo.set_clim(v0, v1)
+        self.lbl_zrange.config(text="Z : %.1f → %.1f nm" % (v0, v1))
 
     def _draw_module(self, E, model):
         self._imshow(self.axs[2], E, "Module (%s)" % model, "GPa", COLORMAPS["module"])
         self.lbl_stats.config(text=(self.lbl_stats.cget("text")
                                     + "\n%s : méd %.2f GPa (%d/%d fits)"
                                     % (model, np.nanmedian(E), np.isfinite(E).sum(), E.size)))
+        self.fig.tight_layout(pad=1.2)
         self.canvas.draw()
 
     def _draw_avg_curve(self):
