@@ -82,18 +82,36 @@ class Gui(object):
     # ---------------------------------------------------------------- style
     @staticmethod
     def _dark_titlebar(root):
-        """Barre de titre Windows sombre (DWMWA_USE_IMMERSIVE_DARK_MODE).
-        Silencieux hors Windows ou si DWM indisponible."""
+        """Barre de titre / bordure Windows sombres, avec FORÇAGE du
+        redessin (SWP_FRAMECHANGED) : sans cela, Windows applique le thème
+        sombre aux glyphes (boutons invisibles blanc-sur-blanc) mais ne
+        repeint pas le fond de la barre, qui reste blanc. Silencieux hors
+        Windows ou si DWM indisponible."""
         try:
             import sys as _sys
             if _sys.platform != "win32":
                 return
             import ctypes
-            hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
-            for attr in (20, 19):   # 20 = Win10 1809+, 19 = builds antérieurs
-                if ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                        hwnd, attr, ctypes.byref(ctypes.c_int(1)), 4) == 0:
+            u32 = ctypes.windll.user32
+            dwm = ctypes.windll.dwmapi
+            hwnd = u32.GetAncestor(root.winfo_id(), 2)   # GA_ROOT
+            if not hwnd:
+                hwnd = u32.GetParent(root.winfo_id())
+            # Win11 22000+ : couleurs explicites (COLORREF = 0x00BBGGRR)
+            # caption BG #1b1c22, bordure EDGE #3a3d4a, texte FG #e8e9ee
+            for attr, col in ((35, 0x00221C1B), (34, 0x004A3D3A), (36, 0x00EEE9E8)):
+                dwm.DwmSetWindowAttribute(hwnd, attr,
+                                          ctypes.byref(ctypes.c_uint(col)), 4)
+            # Win10 1809+ : mode immersif sombre
+            for attr in (20, 19):
+                if dwm.DwmSetWindowAttribute(hwnd, attr,
+                                             ctypes.byref(ctypes.c_int(1)), 4) == 0:
                     break
+            # forcer Windows à repeindre le cadre (sinon barre blanche +
+            # boutons invisibles : le bug vu par David)
+            SWP_NOSIZE, SWP_NOMOVE, SWP_FRAMECHANGED = 0x0001, 0x0002, 0x0020
+            u32.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+                             SWP_NOSIZE | SWP_NOMOVE | SWP_FRAMECHANGED)
         except Exception:
             pass
 
