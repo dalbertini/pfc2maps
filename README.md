@@ -1,6 +1,6 @@
 # pfc2maps
 
-![statut](https://img.shields.io/badge/statut-d%C3%A9veloppement%20%2F%20debug-orange) ![version](https://img.shields.io/badge/version-0.2.0--dev-blue) ![licence](https://img.shields.io/badge/licence-MIT-green)
+![statut](https://img.shields.io/badge/statut-d%C3%A9veloppement%20%2F%20debug-orange) ![version](https://img.shields.io/badge/version-0.2.5--dev-blue) ![licence](https://img.shields.io/badge/licence-MIT-green)
 
 **pfc2maps** décode les fichiers **.pfc** (PeakForce QNM *Capture*, microscope AFM Bruker / NanoScope 10) en Python pur : topographie, courbes de force, cartes de métriques (module Hertz/DMT/Sneddon/JKR, adhésion, dissipation) et export direct au format **.gwy** de Gwyddion, sans Gwyddion installé.
 
@@ -14,33 +14,33 @@
 pip install numpy matplotlib
 python pfc2maps.py fichier.pfc            # en ligne de commande
 python pfc2maps_gui.py                    # interface graphique (Tkinter natif)
-# options CLI : --outdir dossier  --no-jkr (fit rapide)  --amplitude 35 (nm p-p)
+# options CLI : --outdir dossier  --no-jkr (fit rapide)  --amplitude 70 (nm p-p)
 ```
 
 Le CLI produit dans `fichier_pfc2maps/` : `fichier.gwy` (conteneur Gwyddion multi-canaux, vérifié 2.71), `fichier_cartes.png`, `fichier_metadata.txt`.
 
-## Interface graphique (v0.2, en développement)
+## Interface graphique
 
-`python pfc2maps_gui.py` ouvre une fenêtre Tkinter (aucune dépendance en plus) :
+`python pfc2maps_gui.py` ouvre une fenêtre Tkinter **sombre** en trois colonnes (aucune dépendance en plus) :
 
-- ouvrir un .pfc — **lecture par morceaux** (~64 Mo max en mémoire), les gros fichiers (Go) passent ;
-- panneau **métadonnées** : pointe (R, k, demi-angle, amplitude PFT) et surface (Poisson, échantillon) ;
-- cartes **topographie**, **adhésion (pull-off)** et **module** ;
-- **choix du modèle** : Hertz / DMT / Sneddon / JKR — la carte du module se recalcule à la demande (tâche de fond, l'interface ne gèle pas) ;
-- courbe de force moyenne pour le contrôle visuel.
+- **panneau gauche** : métadonnées (pointe, surface, acquisition), échelle Z de la topographie en nanomètres absolus ;
+- **centre** : cartes topographie / adhésion / module + courbe de force ; **clic sur une carte → courbe du pixel cliqué**, clic sur la courbe → retour à la moyenne ;
+- **panneau droit « Modèles de fit »** : choix du modèle (Hertz / DMT / Sneddon / JKR / **JKR app**), coefficient de Poisson ν modifiable, seuil R² min du DMT (avec diagnostic des rejets), correction de baseline « apex » décochable.
 
-⚠️ Physiquement : Sneddon (pointe conique) n'est valable que pour δ ≫ R ; avec R = 32 nm et δ ≈ 1 nm, il surestime massivement le module (~177 GPa sur le fichier de référence) — il est là pour la comparaison pédagogique. Hertz ignore l'adhésion (sous-estime). Roadmap : **v0.3 zones dessinées à la main** (un modèle par zone), **v0.4 Maugis-Dugdale**.
+Les calculs tournent en tâche de fond (l'interface ne gèle pas), horodatés, avec journal `pfc2maps_gui.log`.
+
+⚠️ Physiquement : Sneddon (pointe conique) n'est valable que pour δ ≫ R ; avec R = 32 nm et δ ≈ 1 nm, il surestime le module (~21 GPa sur le fichier de référence) — il est là pour la comparaison pédagogique. Hertz ignore l'adhésion (sous-estime). Roadmap : **v0.3 zones dessinées à la main** (un modèle et un ν par zone), **v0.4 Maugis-Dugdale**.
 
 ## Méthode (validée sur le fichier de référence)
 
 - **Topographie** : le bloc *Height Sensor* est log-comprimé comme le ZSensor : `h = 60,12 × (ln(raw) − ln(raw_min))` nm ; hauteur absolue = h + 5 900 nm (fenêtre couleur NanoScope).
 - **Courbes** : bloc capture = un enregistrement de 1 024 octets par pixel ; échantillon = int16 dans la moitié haute des mots u32 ; le mot 127 est un marqueur invalide → **255 échantillons valides = un cycle PeakForce complet** (aller + retour).
-- **Force** : `F = (raw − baseline) × 62,5 µV/LSB × échelle nN/V` (baseline = 20 premiers échantillons).
-- **Z(t)** : sinus d'amplitude crête-à-crête 35 nm, pointe au plus proche à t ≈ 51,5 échantillons.
+- **Force** : `F = (raw − baseline) × 62,5 µV/LSB × échelle nN/V` (baseline = 20 premiers échantillons, ou fit linéaire « apex » en option).
+- **Z(t)** : sinus d'amplitude crête-à-crête **70 nm** (le *Peak Force Amplitude* du header NanoScope est une **demi-amplitude**), pointe au plus proche à t ≈ 51,5 échantillons.
 - **Deux creux par courbe** : snap-in (aller) et pull-off (retour) — le snap-in est souvent **plus profond** que le pull-off, un `argmin` global attrape le mauvais.
 - **Indentation** = déplacement Z **− déflexion du levier** (F/k) depuis le point de contact. À ces indentations (~1 nm), la déflexion (~0,4 nm au pic) est du même ordre de grandeur : la négliger coûte un facteur ~2 sur le module.
 - **DMT** : fit linéaire F vs δ^1,5 sur la branche retour (pic → pull-off). **Hertz** : idem sans adhésion (pente par l'origine) ; **Sneddon** : F = (2/π)·E·tanα·δ².
-- **JKR** : solution paramétrique exacte, énergie d'adhésion W déduite du pull-off (F_po = −3πWR/2), fit (E*, point de contact) par grille vectorisée sur les 65 536 courbes.
+- **JKR** : solution paramétrique exacte, W déduite du pull-off (F_po = −3πWR/2). Deux variantes : **retrait** (pic → pull-off) et **« JKR app »** (branche **d'approche**, snap-in → pic) — cette dernière reconstitue le protocole de NanoScope Analysis (calibrage pixel-à-pixel contre un export .spm Bruker : corrélation 0,81, médianes à ~2 % près sur le fichier de référence).
 - **.gwy** : format GWYP écrit à la main selon la spécification officielle, relisible par Gwyddion 2.71.
 
 ## Statut — validé vs hypothèses ouvertes
@@ -50,11 +50,13 @@ Le CLI produit dans `fichier_pfc2maps/` : `fichier.gwy` (conteneur Gwyddion mult
 | Décodage .pfc (offsets, 255 échantillons, calibration force) | ✅ validé (setpoint 15 nN, pic mesuré 14,8 nN) |
 | Topographie log (max 677 nm vs écran NanoScope) | ✅ validé |
 | Writer .gwy | ✅ validé Gwyddion 2.71 + lib de référence |
-| Correction de déflexion (aligne la zone raide sur Bruker 3–5 GPa) | ✅ confirmé sur zone raide |
-| Amplitude PFT 35 nm **crête-à-crête** | ⚠️ **HYPOTHÈSE, non validée** (sensible pour le module) |
-| W par pull-off (zones souples ~2× au-dessus de NanoScope Analysis) | ⚠️ en cours de calage |
-| Interface graphique (métadonnées, 3 cartes, 4 modèles) | ⚠️ v0.2, à tester sur le terrain |
-| Zones à la main / Maugis-Dugdale | 🚧 v0.3 / v0.4 |
+| Correction de déflexion | ✅ validé |
+| Amplitude PFT = 2 × demi-amplitude du header (70 nm p-p) | ✅ validé (calibrage + info Bruker) |
+| Protocole Bruker du JKR : branche d'approche, 70 nm p-p | ✅ reconstitué (corr 0,81 vs export Bruker, médianes ~2 %) |
+| Baseline « apex » (fit linéaire loin de la surface, option) | ✅ calibrée contre Bruker |
+| JKR retrait (fit pic → pull-off) | ⚠️ contraste compressé vs Bruker (plafond corr ~0,66) |
+| Validité multi-fichiers (autres tailles, autres échantillons) | 🚧 à tester sur le terrain |
+| Zones à la main (un modèle et un ν par zone) / Maugis-Dugdale | 🚧 v0.3 / v0.4 |
 
 ## Références
 
