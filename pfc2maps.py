@@ -4,7 +4,7 @@
 pfc2maps — décodeur de fichiers .pfc (PeakForce QNM Capture, Bruker NanoScope 10)
 ================================================================================
 
-EN DÉVELOPPEMENT / DEBUG — v0.2.4-dev
+EN DÉVELOPPEMENT / DEBUG — v0.2.5-dev
 Validé sur un seul fichier de référence à ce jour (voir README, section Statut).
 Les hypothèses non validées sont marquées "HYPOTHÈSE" dans le code.
 
@@ -17,6 +17,8 @@ Produit depuis un .pfc :
   - module « JKR app » : fit JKR sur la branche APPROCHE (protocole Bruker
     reconstitué par calibrage contre l'export NanoScope Analysis : corrélation
     0.79, médianes à ~2 % des valeurs Bruker sur le fichier de référence)
+  - baseline force au choix : 'flat' (défaut) ou 'apex' (fit linéaire sur la
+    région loin de la surface, option du GUI, calibrée contre Bruker)
 
 Usage :
     python pfc2maps.py fichier.pfc [--outdir dossier] [--no-jkr] [--amplitude nm]
@@ -31,7 +33,7 @@ import argparse
 
 import numpy as np
 
-__version__ = "0.2.4-dev"
+__version__ = "0.2.5-dev"
 
 DEFAULTS = {
     "tip_radius_nm": 32.0,       # R (pointe RTESPA-300-30)
@@ -174,6 +176,23 @@ def z_waveform(nsamples, amplitude_nm):
     ATTENTION (bug historique) : 1 - cos, pas 1 + cos."""
     t = np.arange(nsamples, dtype=np.float64)
     return (amplitude_nm / 2.0) * (1.0 - np.cos(2 * np.pi * (t - 51.5) / nsamples))
+
+
+BASELINE_WIN = (140, 220)   # fenêtre apex (pointe loin) pour le fit de baseline
+
+
+def linear_apex_coefs(F, win=None):
+    """Coefficients (a, b) du fit linéaire F ~ a + b·t sur la fenêtre apex
+    (pointe LOIN de la surface, échantillons 140-220 par défaut : région où
+    la déflexion est plate). Établi par calibrage contre l'export Bruker :
+    corr 0.798 -> 0.806 pour le JKR app, resserre la traîne basse."""
+    lo, hi = win or BASELINE_WIN
+    t = np.arange(lo, hi, dtype=np.float32)
+    Fw = F[:, lo:hi]
+    tm, Fm = t.mean(), Fw.mean(axis=1)
+    b = ((t - tm)[None, :] * (Fw - Fm[:, None])).sum(axis=1) / float(((t - tm) ** 2).sum())
+    a = Fm - b * tm
+    return a.astype(np.float32), b.astype(np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -465,12 +484,37 @@ class PfcData(object):
         del S
         if self.F is not None:
             self.z = z_waveform(self.F.shape[1], self.amp)
-            self.i_pk, self.i_si, self.i_po = curve_events(self.F)
-            rows = np.arange(len(self.F))
-            self.F_pk = self.F[rows, self.i_pk]
-            self.F_po = self.F[rows, self.i_po]
-            self.F_si = self.F[rows, self.i_si]
-            self.diss = dissipation_nN_nm(self.F, self.z, self.i_si, self.i_po)
+            self._refresh_events()
+        self.baseline_mode = "flat"   # ou "apex" (fit linéaire, cf set_baseline)
+        self._bl_a = None
+        self._bl_b = None
+
+    def _refresh_events(self):
+        """(Re)calcule les événements et métriques dérivées de la force."""
+        self.i_pk, self.i_si, self.i_po = curve_events(self.F)
+        rows = np.arange(len(self.F))
+        self.F_pk = self.F[rows, self.i_pk]
+        self.F_po = self.F[rows, self.i_po]
+        self.F_si = self.F[rows, self.i_si]
+        self.diss = dissipation_nN_nm(self.F, self.z, self.i_si, self.i_po)
+
+    def set_baseline(self, mode):
+        """'flat' (défaut : baseline = moyenne des 20 premiers échantillons,
+        posée à 0) ou 'apex' : fit linéaire sur la fenêtre apex (pointe loin
+        de la surface) soustrait de la force. Opération INVERSIBLE (les
+        coefficients sont conservés). Recalcule les événements et métriques
+        (pic, pull-off, snap-in, dissipation) : les fits doivent être
+        recalculés après bascule."""
+        if self.F is None or mode == self.baseline_mode:
+            return
+        idx = np.arange(self.F.shape[1], dtype=np.float32)
+        if self.baseline_mode == "apex":   # annule l'ancienne correction
+            self.F += (self._bl_a[:, None] + self._bl_b[:, None] * idx[None, :])
+        if mode == "apex":
+            self._bl_a, self._bl_b = linear_apex_coefs(self.F)
+            self.F -= (self._bl_a[:, None] + self._bl_b[:, None] * idx[None, :])
+        self.baseline_mode = mode
+        self._refresh_events()
 
     def drop_curves(self):
         self.F = None

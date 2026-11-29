@@ -183,6 +183,15 @@ class Gui(object):
         ttk.Label(left, text="R² < seuil → point rejeté (transparent sur la carte).\nBaisser le seuil accepte plus de points, au prix de la fiabilité.",
                   style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
 
+        # --- Baseline force (fit apex) ---------------------------------------
+        sect("Baseline force — fit linéaire apex")
+        self.bl_apex = tk.BooleanVar(value=False)
+        ttk.Checkbutton(left, text="Corriger la baseline (fit apex 140-220)",
+                        variable=self.bl_apex,
+                        command=self.on_baseline_change).pack(anchor="w", padx=12)
+        ttk.Label(left, text="OFF par défaut. ON : fit linéaire sur la région\nloin de la surface, calibré contre Bruker (JKR app corr 0.806).",
+                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
+
         # --- Échelle Z topo (nm) ---------------------------------------------
         sect("Échelle Z topo (nm)")
         zr = ttk.Frame(left, style="Panel.TFrame"); zr.pack(fill="x", padx=12)
@@ -364,6 +373,26 @@ class Gui(object):
         p2m.R2_MIN = r2
         self.fit_cache.clear()           # les cartes de module sont invalidées
         self.on_model_change()
+
+    def on_baseline_change(self):
+        """Baseline au choix : 'flat' (défaut) ou 'apex' (fit linéaire sur la
+        région loin de la surface, calibré contre Bruker). Invalide les fits
+        et recalcule la carte affichée."""
+        if self.data is None:
+            messagebox.showinfo("pfc2maps", "Ouvre d'abord un .pfc")
+            return
+        mode = "apex" if self.bl_apex.get() else "flat"
+        if mode == self.data.baseline_mode:
+            return
+
+        def work():
+            self.data.set_baseline(mode)
+            def done():
+                self.fit_cache.clear()
+                self._fill_meta()
+                self._draw_all()
+            return done
+        self._run_bg(work, "baseline %s appliquée" % mode)
 
     def copy_header(self):
         if self.data is None:
