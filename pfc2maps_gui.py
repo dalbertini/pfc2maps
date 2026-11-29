@@ -155,11 +155,12 @@ class Gui(object):
         left.pack(side="left", fill="y", padx=(0, 10))
         left.pack_propagate(False)
 
-        def sect(txt):
-            ttk.Label(left, text=txt.upper(), style="Title.TLabel",
+        def sect(txt, parent=None):
+            p = parent or left
+            ttk.Label(p, text=txt.upper(), style="Title.TLabel",
                       font=("Segoe UI", 9, "bold")).pack(anchor="w",
                                                          padx=12, pady=(10, 2))
-            ttk.Separator(left).pack(fill="x", padx=12, pady=(0, 6))
+            ttk.Separator(p).pack(fill="x", padx=12, pady=(0, 6))
 
         sect("Métadonnées")
         self.txt_meta = tk.Text(left, height=14, width=40, font=("Consolas", 9),
@@ -170,37 +171,6 @@ class Gui(object):
         self.txt_meta.pack(fill="x", padx=12)
         ttk.Button(left, text="Copier le header (debug)",
                    command=self.copy_header).pack(anchor="w", padx=12, pady=(6, 0))
-
-        # --- Poisson modifiable -------------------------------------------
-        sect("Surface — coefficient de Poisson ν")
-        po = ttk.Frame(left, style="Panel.TFrame"); po.pack(fill="x", padx=12, pady=(0, 2))
-        self.ent_nu = ttk.Entry(po, width=8, font=("Consolas", 11, "bold"))
-        self.ent_nu.insert(0, "0.30")
-        self.ent_nu.pack(side="left", padx=(0, 8))
-        ttk.Button(po, text="Appliquer (recalcule)",
-                   command=self.apply_nu).pack(side="left")
-        ttk.Label(left, text="ν par défaut 0.30, modifiable à tout moment.\nv0.3 : un ν PAR ZONE (ex. 0.30 / 0.50)",
-                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
-
-        # --- Seuil R² DMT (rejets) -------------------------------------------
-        sect("Fit DMT — seuil de qualité R² min")
-        rr = ttk.Frame(left, style="Panel.TFrame"); rr.pack(fill="x", padx=12, pady=(0, 2))
-        self.ent_r2 = ttk.Entry(rr, width=8, font=("Consolas", 11, "bold"))
-        self.ent_r2.insert(0, "0.80")
-        self.ent_r2.pack(side="left", padx=(0, 8))
-        ttk.Button(rr, text="Appliquer (recalcule DMT)",
-                   command=self.apply_r2).pack(side="left")
-        ttk.Label(left, text="R² < seuil → point rejeté (transparent sur la carte).\nBaisser le seuil accepte plus de points, au prix de la fiabilité.",
-                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
-
-        # --- Baseline force (fit apex) ---------------------------------------
-        sect("Baseline force — fit linéaire apex")
-        self.bl_apex = tk.BooleanVar(value=False)
-        ttk.Checkbutton(left, text="Corriger la baseline (fit apex 140-220)",
-                        variable=self.bl_apex,
-                        command=self.on_baseline_change).pack(anchor="w", padx=12)
-        ttk.Label(left, text="OFF par défaut. ON : fit linéaire sur la région\nloin de la surface, calibré contre Bruker (JKR app corr 0.806).",
-                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
 
         # --- Échelle Z topo (nm) ---------------------------------------------
         sect("Échelle Z topo (nm)")
@@ -223,18 +193,54 @@ class Gui(object):
                                     font=("Consolas", 8))
         self.lbl_zrange.pack(anchor="w", padx=12, pady=(2, 0))
 
+        # ------- bloc de droite : modèles de fit & paramètres ---------------
+        fblock = ttk.Frame(body, style="Panel.TFrame", width=290)
+        fblock.pack(side="right", fill="y", padx=(10, 0))
+        fblock.pack_propagate(False)
+
         # --- Modèles --------------------------------------------------------
-        sect("Modèle de fit (retrait, sauf JKR app : approche)")
+        sect("Modèle de fit (retrait, sauf JKR app : approche)", fblock)
         self.model = tk.StringVar(value="DMT")
         for m in ("Hertz", "DMT", "Sneddon", "JKR", "JKR app"):
-            ttk.Radiobutton(left, text=m + ("  (long)" if m in ("JKR", "JKR app") else ""),
+            ttk.Radiobutton(fblock, text=m + ("  (long)" if m in ("JKR", "JKR app") else ""),
                             variable=self.model, value=m,
                             command=self.on_model_change).pack(anchor="w", padx=12)
-        ttk.Label(left, text="v0.3 : zones à dessiner à la main,\nun modèle (et un ν) par zone",
+        ttk.Label(fblock, text="v0.3 : zones à dessiner à la main,\nun modèle (et un ν) par zone",
                   style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(6, 0))
-        self.lbl_stats = ttk.Label(left, text="", style="Muted.TLabel",
+        self.lbl_stats = ttk.Label(fblock, text="", style="Muted.TLabel",
                                   font=("Consolas", 9), justify="left")
         self.lbl_stats.pack(anchor="w", padx=12, pady=(8, 12))
+
+        # --- Poisson modifiable (influence tous les fits) ---------------------
+        sect("Surface — coefficient de Poisson ν", fblock)
+        po = ttk.Frame(fblock, style="Panel.TFrame"); po.pack(fill="x", padx=12, pady=(0, 2))
+        self.ent_nu = ttk.Entry(po, width=8, font=("Consolas", 11, "bold"))
+        self.ent_nu.insert(0, "0.30")
+        self.ent_nu.pack(side="left", padx=(0, 8))
+        ttk.Button(po, text="Appliquer (recalcule)",
+                   command=self.apply_nu).pack(side="left")
+        ttk.Label(fblock, text="ν par défaut 0.30, modifiable à tout moment.\nv0.3 : un ν PAR ZONE (ex. 0.30 / 0.50)",
+                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
+
+        # --- Seuil R² DMT (rejets) -------------------------------------------
+        sect("Fit DMT — seuil de qualité R² min", fblock)
+        rr = ttk.Frame(fblock, style="Panel.TFrame"); rr.pack(fill="x", padx=12, pady=(0, 2))
+        self.ent_r2 = ttk.Entry(rr, width=8, font=("Consolas", 11, "bold"))
+        self.ent_r2.insert(0, "0.80")
+        self.ent_r2.pack(side="left", padx=(0, 8))
+        ttk.Button(rr, text="Appliquer (recalcule DMT)",
+                   command=self.apply_r2).pack(side="left")
+        ttk.Label(fblock, text="R² < seuil → point rejeté (transparent sur la carte).\nBaisser le seuil accepte plus de points, au prix de la fiabilité.",
+                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
+
+        # --- Baseline force (fit apex) ---------------------------------------
+        sect("Baseline force — fit linéaire apex", fblock)
+        self.bl_apex = tk.BooleanVar(value=False)
+        ttk.Checkbutton(fblock, text="Corriger la baseline (fit apex 140-220)",
+                        variable=self.bl_apex,
+                        command=self.on_baseline_change).pack(anchor="w", padx=12)
+        ttk.Label(fblock, text="OFF par défaut. ON : fit linéaire sur la région\nloin de la surface, calibré contre Bruker (JKR app corr 0.806).",
+                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
 
         # ------- zone graphique
         right = ttk.Frame(body); right.pack(side="left", fill="both", expand=True)
