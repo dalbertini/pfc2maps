@@ -632,10 +632,14 @@ class Gui(object):
             self.lbl_state.config(text="", foreground=OK)
 
     def _px_xy(self, xd, yd):
-        """(xdata, ydata) en nm -> (col, row) en pixels, bornés."""
+        """(xdata, ydata) déjà en pixels -> (col, row), bornés.
+
+        Les cartes sont en imshow sans extent : les coordonnées données
+        par matplotlib SONT les indices de pixels (comme le curseur pixel).
+        Ne PAS re-diviser par scan_x_nm : c'était le bug de décalage des zones."""
         d = self.data
-        c = int(round(xd / d.scan_x_nm * d.xres))
-        r = int(round(yd / d.scan_y_nm * d.yres))
+        c = int(round(xd))
+        r = int(round(yd))
         return min(max(c, 0), d.xres - 1), min(max(r, 0), d.yres - 1)
 
     def _clear_preview(self):
