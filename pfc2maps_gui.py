@@ -621,6 +621,10 @@ def main():
     log("démarrage pfc2maps_gui v%s" % __import__("pfc2maps").__version__)
     root = tk.Tk()
     Gui(root)
+    # 2e passe DWM une fois la fenêtre mappée : au 1er appel (avant
+    # mainloop) la bordure Windows reste claire tant que rien ne la
+    # redessine
+    root.after(300, lambda: Gui._dark_titlebar(root))
     root.mainloop()
 
 
