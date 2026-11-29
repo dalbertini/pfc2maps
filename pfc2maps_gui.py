@@ -109,6 +109,16 @@ class Gui(object):
         st.map("TRadiobutton",
                background=[("active", BG)],
                foreground=[("active", FG), ("selected", ACCENT)])
+        # Checkbutton sombre : sans ce map, le survol clam blanchit le bloc
+        # et le texte clair devient illisible (nano-bug baseline)
+        st.configure("TCheckbutton", background=BG, foreground=FG,
+                     focuscolor=BG)
+        st.map("TCheckbutton",
+               background=[("active", BG), ("selected", BG),
+                           ("alternate", BG)],
+               foreground=[("active", FG), ("selected", ACCENT),
+                           ("alternate", ACCENT)],
+               indicatorcolor=[("selected", ACCENT), ("!selected", "#343746")])
         st.configure("TEntry", fieldbackground=FIELD, foreground=FG,
                      insertcolor=FG, bordercolor=EDGE, lightcolor=EDGE,
                      darkcolor=EDGE, padding=4)
