@@ -538,6 +538,7 @@ class Gui(object):
         self._imshow(self.axs[1], d.map_of("adhesion"), "Adhésion (pull-off)", "nN", COLORMAPS["adhesion"])
         self._draw_avg_curve()
         self.fig.subplots_adjust(**LAYOUT)
+        self._redraw_zone_overlays()   # les _imshow ont effacé les contours
         self.on_model_change()
         self.canvas.draw()
 
@@ -858,6 +859,7 @@ class Gui(object):
                      if l.strip()]
             self.lbl_stats.config(text="\n".join(lines[-8:]))
         self.fig.subplots_adjust(**LAYOUT)
+        self._redraw_zone_overlays()   # ax.clear() a effacé les contours : les remettre
         self.canvas.draw()
 
     def _draw_pixel_curve(self, row, col):
