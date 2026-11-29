@@ -610,6 +610,7 @@ def main(argv=None):
     m = data.meta
     with open(os.path.join(out, base + "_metadata.txt"), "w", encoding="utf-8") as f:
         f.write("pfc2maps v%s (EN DÉVELOPPEMENT) — %s\n" % (__version__, base))
+        f.write("développé avec l'aide de Mistral AI\n")
         f.write("fichier : %s (%d octets)\n\n" % (args.pfc, os.path.getsize(args.pfc)))
         f.write("[header]\nscan %g x %g nm | %d x %d px | rate %s | angle %s | frame %s\n"
                 % (m["scan_x_nm"], m["scan_y_nm"], m["xres"], m["yres"],

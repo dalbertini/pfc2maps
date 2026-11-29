@@ -138,6 +138,8 @@ class Gui(object):
         ttk.Label(inner, text="EN DÉVELOPPEMENT / DEBUG", foreground=WARN,
                   background=PANEL, font=("Segoe UI", 8, "bold")
                   ).pack(side="left", padx=12, pady=(4, 0))
+        ttk.Label(inner, text="· aidé par Mistral AI", style="Title.TLabel",
+                  font=("Segoe UI", 8)).pack(side="left", pady=(4, 0))
         self.pb = ttk.Progressbar(inner, mode="indeterminate", length=150)
         self.pb.pack(side="right", padx=(10, 0))
         self.lbl_state = ttk.Label(inner, text="", background=PANEL, foreground=OK)

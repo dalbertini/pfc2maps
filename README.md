@@ -63,6 +63,10 @@ Les calculs tournent en tâche de fond (l'interface ne gèle pas), horodatés, a
 - Spécification du format GWY : <http://gwyddion.net/documentation/user-guide-en/gwyfile-format.html>
 - gwyfile (lib de référence de l'auteur de Gwyddion) : <https://github.com/tuxu/gwyfile>
 
+## Remerciements / *Acknowledgments*
+
+Développé par David Albertini (CNRS), **avec l'aide de [Mistral AI](https://mistral.ai)** (agent Vibe) pour l'analyse du format, le calibrage et le développement.
+
 ## Licence
 
 MIT — voir [LICENSE](LICENSE).
