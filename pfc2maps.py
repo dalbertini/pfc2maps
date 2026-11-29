@@ -4,7 +4,7 @@
 pfc2maps — décodeur de fichiers .pfc (PeakForce QNM Capture, Bruker NanoScope 10)
 ================================================================================
 
-EN DÉVELOPPEMENT / DEBUG — v0.2.3-dev
+EN DÉVELOPPEMENT / DEBUG — v0.2.4-dev
 Validé sur un seul fichier de référence à ce jour (voir README, section Statut).
 Les hypothèses non validées sont marquées "HYPOTHÈSE" dans le code.
 
@@ -14,7 +14,9 @@ Produit depuis un .pfc :
   - métriques par courbe de force : force pic, adhésion (pull-off), snap-in,
     indentation, dissipation
   - modules DMT / Hertz / Sneddon / JKR (fit retrait, correction déflexion)
-  - export .gwy Gwyddion multi-canaux (writer validé)
+  - module « JKR app » : fit JKR sur la branche APPROCHE (protocole Bruker
+    reconstitué par calibrage contre l'export NanoScope Analysis : corrélation
+    0.79, médianes à ~2 % des valeurs Bruker sur le fichier de référence)
 
 Usage :
     python pfc2maps.py fichier.pfc [--outdir dossier] [--no-jkr] [--amplitude nm]
@@ -29,7 +31,7 @@ import argparse
 
 import numpy as np
 
-__version__ = "0.2.3-dev"
+__version__ = "0.2.4-dev"
 
 DEFAULTS = {
     "tip_radius_nm": 32.0,       # R (pointe RTESPA-300-30)
@@ -220,7 +222,26 @@ def retract_segments(F, z, i_pk, i_po, k, span_max=40):
     return idx, np.where(msk, d, np.float32(np.nan)), Fseg, F_po[idx]
 
 
-def fit_dmt(F, z, i_pk, i_po, k):
+def approach_segments(F, z, i_pk, i_si, i_po, k, span_max=60):
+    """Segment APPROCHE (snap-in+2 -> pic) pour le fit JKR « approche » :
+    c'est la fenêtre fittée par NanoScope Analysis (établi par calibrage
+    contre l'export .spm « Modulus JKR »). Indentation corrigée de la
+    déflexion, RÉFÉRENCE AU PIC : delta = (z_pic - z) - F/k (F brut, pas
+    F - F_po). Retourne (idx, dseg, Fseg, F_po_seg)."""
+    rows = np.arange(F.shape[0])
+    F_po = F[rows, i_po]
+    span = i_pk - (i_si + 2)
+    ok = (span > 5) & (span <= span_max)
+    idx = np.where(ok)[0]
+    SP = int(span[idx].max())
+    cols = (i_si[idx] + 2)[:, None] + np.arange(SP)[None, :]
+    msk = cols <= i_pk[idx][:, None]
+    Fseg = np.where(msk, F[idx[:, None], cols], np.float32(np.nan))
+    d = (z[i_pk[idx]][:, None] - z[cols]) - Fseg / np.float32(k)
+    return idx, np.where(msk, d, np.float32(np.nan)), Fseg, F_po[idx]
+
+
+def fit_dmt(F, z, i_pk, i_si, i_po, k):
     """DMT : F = a + b·delta^1.5, E* = 0.75·b/sqrt(R). (idx, E GPa, R²)
     Remplit aussi LAST_DMT_DIAG : rejets par raison (pente/profondeur/R²)."""
     idx, d, Fseg, _ = retract_segments(F, z, i_pk, i_po, k)
@@ -241,7 +262,7 @@ def fit_dmt(F, z, i_pk, i_po, k):
     return idx[good], (0.75 * b[good] / np.sqrt(R_TIP)) * (1 - NU ** 2), r2[good]
 
 
-def fit_hertz(F, z, i_pk, i_po, k):
+def fit_hertz(F, z, i_pk, i_si, i_po, k):
     """Hertz (sans adhésion) : F = b·delta^1.5 forcé par l'origine.
     E* = 0.75·b/sqrt(R). (idx, E GPa)"""
     idx, d, Fseg, _ = retract_segments(F, z, i_pk, i_po, k)
@@ -254,7 +275,7 @@ def fit_hertz(F, z, i_pk, i_po, k):
     return idx[good], (0.75 * b[good] / np.sqrt(R_TIP)) * (1 - NU ** 2)
 
 
-def fit_sneddon(F, z, i_pk, i_po, k):
+def fit_sneddon(F, z, i_pk, i_si, i_po, k):
     """Sneddon (pointe conique) : F = (2/pi)·E·tan(alpha)·delta^2.
     E = b·pi/(2·tan(alpha)). (idx, E GPa)"""
     idx, d, Fseg, _ = retract_segments(F, z, i_pk, i_po, k)
@@ -266,44 +287,27 @@ def fit_sneddon(F, z, i_pk, i_po, k):
     return idx[good], (b[good] * np.pi / (2 * np.tan(TIP_HALF_ANGLE))) * (1 - NU ** 2)
 
 
-def fit_jkr(F, z, i_pk, i_po, k):
-    """JKR : solution paramétrique exacte.
-        F = 6·pi·W·R·(x^3 - x^1.5),  delta = S·(x^2 - 2/3·sqrt(x))
-        x = a/a0, a0^3 = 9·pi·W·R^2/(2E*), S = a0^2/R
-    W par pull-off : F_po = -3·pi·W·R/2. Grille (E*, point de contact).
-    OPTIMISÉ v0.2.2 : passe grossière réduite (12 E* x 7 delta = 84 evals)
-    puis raffinages ALTERNÉS par courbe (E* autour du best, delta autour du
-    best) au lieu du produit complet 26x11 + 72x11 (≈10x plus rapide).
-    (idx, E GPa, W J/m²)"""
-    idx, d, Fseg, F_po = retract_segments(F, z, i_pk, i_po, k)
-    W = 2.0 * np.abs(F_po) / (3 * np.pi * R_TIP)
-    F6 = (6 * np.pi * W * R_TIP).astype(np.float32)
-    xg = np.linspace(0.55, 1.9, 1200)
-    dfun = xg ** 2 - (2.0 / 3.0) * np.sqrt(xg)
-    ffun = xg ** 3 - xg ** 1.5
-
-    def interp_f(u):
-        j = np.clip(np.searchsorted(dfun, u), 1, len(dfun) - 1).astype(np.int32)
-        w = ((u - dfun[j - 1]) / (dfun[j] - dfun[j - 1])).astype(np.float32)
-        return (ffun[j - 1] + w * (ffun[j] - ffun[j - 1])).astype(np.float32)
+def _jkr_solver(dseg, Fseg, W, F6, interp_f):
+    """Solveur JKR paramétrique commun aux fits retrait et approche :
+    grille 12 E* x 7 point-de-contact puis descente alternée à pas fins.
+    Retourne (E* optimal par courbe, Dl optimal par courbe)."""
+    nc = len(Fseg)
+    best = np.full(nc, np.float32(np.inf))
+    bE = np.zeros(nc); bD = np.zeros(nc)
+    Wc = W[:, None]
 
     def sse(Est, Dl):
-        # Est scalaire OU par-courbe ; Dl scalaire OU par-courbe
         Est = np.asarray(Est, dtype=np.float64)
+        if Est.ndim == 1:
+            Est = Est[:, None]
         Dl = np.asarray(Dl, dtype=np.float32)
         if Dl.ndim == 1:
             Dl = Dl[:, None]
-        Ssc = ((9 * np.pi * W * R_TIP ** 2 / (2.0 * Est)) ** (2.0 / 3.0) / R_TIP).astype(np.float32)
-        u = (d + Dl) / Ssc[:, None]
-        Fp = F6[:, None] * interp_f(u)
-        return np.nanmean((Fp - Fseg) ** 2, axis=1)
-
-    nc = len(idx)
-    best = np.full(nc, np.float32(np.inf))
-    bE = np.zeros(nc); bD = np.zeros(nc)
+        Ssc = ((9 * np.pi * Wc * R_TIP ** 2 / (2.0 * Est)) ** (2.0 / 3.0) / R_TIP).astype(np.float32)
+        u = (dseg + Dl) / Ssc
+        return np.nanmean((F6[:, None] * interp_f(u) - Fseg) ** 2, axis=1)
 
     def try_E(r):
-        # E* = best x ratio, delta = best (descente par coordonnees)
         nonlocal best, bE
         Est = np.clip(bE * r, 0.15, 80.0)
         c = sse(Est, bD)
@@ -317,7 +321,7 @@ def fit_jkr(F, z, i_pk, i_po, k):
         m = c < best
         best[m] = c[m]; bD[m] = Dl[m]
 
-    # passe 1 : grille grossiere 12 E* x 7 delta (vs 26x11 avant)
+    # passe 1 : grille grossiere 12 E* x 7 delta
     for Est in np.geomspace(0.2, 40, 12):
         for Dl in np.linspace(0.0, 3.0, 7):
             c = sse(Est, Dl)
@@ -338,10 +342,51 @@ def fit_jkr(F, z, i_pk, i_po, k):
         try_D(dd)
     for r in (0.99, 0.995, 1.005, 1.01):
         try_E(r)
+    return bE, bD
+
+
+def _jkr_interp():
+    """Interpolation de la solution paramétrique JKR (x = a/a0)."""
+    xg = np.linspace(0.55, 1.9, 1200)
+    dfun = xg ** 2 - (2.0 / 3.0) * np.sqrt(xg)
+    ffun = xg ** 3 - xg ** 1.5
+
+    def interp_f(u):
+        j = np.clip(np.searchsorted(dfun, u), 1, len(dfun) - 1).astype(np.int32)
+        w = ((u - dfun[j - 1]) / (dfun[j] - dfun[j - 1])).astype(np.float32)
+        return (ffun[j - 1] + w * (ffun[j] - ffun[j - 1])).astype(np.float32)
+
+    return interp_f
+
+
+def fit_jkr(F, z, i_pk, i_si, i_po, k):
+    """JKR : solution paramétrique exacte.
+        F = 6·pi·W·R·(x^3 - x^1.5),  delta = S·(x^2 - 2/3·sqrt(x))
+        x = a/a0, a0^3 = 9·pi·W·R^2/(2E*), S = a0^2/R
+    W par pull-off : F_po = -3·pi·W·R/2. Fit sur le RETRAIT (pic+2 -> pull-off).
+    (idx, E GPa, W J/m²)"""
+    idx, d, Fseg, F_po = retract_segments(F, z, i_pk, i_po, k)
+    W = 2.0 * np.abs(F_po) / (3 * np.pi * R_TIP)
+    F6 = (6 * np.pi * W * R_TIP).astype(np.float32)
+    bE, _ = _jkr_solver(d, Fseg, W, F6, _jkr_interp())
     return idx, bE * (1 - NU ** 2), W
 
 
-MODELS = {"DMT": fit_dmt, "Hertz": fit_hertz, "Sneddon": fit_sneddon, "JKR": fit_jkr}
+def fit_jkr_app(F, z, i_pk, i_si, i_po, k):
+    """JKR « approche » : même solution paramétrique que fit_jkr mais fittée
+    sur la branche d'APPROCHE (snap-in+2 -> pic), référence au pic, W du
+    pull-off. C'est le protocole reconstitué de NanoScope Analysis (calibrage
+    contre l'export .spm « Modulus JKR » : corr 0.79, médianes ~2 % de Bruker).
+    (idx, E GPa, W J/m²)"""
+    idx, d, Fseg, F_po = approach_segments(F, z, i_pk, i_si, i_po, k)
+    W = 2.0 * np.abs(F_po) / (3 * np.pi * R_TIP)
+    F6 = (6 * np.pi * W * R_TIP).astype(np.float32)
+    bE, _ = _jkr_solver(d, Fseg, W, F6, _jkr_interp())
+    return idx, bE * (1 - NU ** 2), W
+
+
+MODELS = {"DMT": fit_dmt, "Hertz": fit_hertz, "Sneddon": fit_sneddon,
+          "JKR": fit_jkr, "JKR app": fit_jkr_app}
 
 
 # ---------------------------------------------------------------------------
@@ -434,7 +479,7 @@ class PfcData(object):
         """Carte (yres, xres) du module selon 'model', NaN si fit impossible."""
         if self.F is None:
             raise RuntimeError("courbes libérées (drop_curves)")
-        idx, E = MODELS[model](self.F, self.z, self.i_pk, self.i_po, self.k)[:2]
+        idx, E = MODELS[model](self.F, self.z, self.i_pk, self.i_si, self.i_po, self.k)[:2]
         flat = np.full(self.xres * self.yres, np.nan)
         flat[idx] = E
         return flat.reshape(self.yres, self.xres)
@@ -452,7 +497,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Décodeur .pfc PeakForce QNM (v%s, EN DÉVELOPPEMENT)" % __version__)
     ap.add_argument("pfc", help="fichier .pfc")
     ap.add_argument("--outdir", default=None)
-    ap.add_argument("--no-jkr", action="store_true", help="passer le fit JKR (long)")
+    ap.add_argument("--no-jkr", action="store_true", help="passer les fits JKR (long)")
     ap.add_argument("--amplitude", type=float, default=None,
                     help="amplitude PFT p-p en nm (défaut : 2x la demi-amplitude du header)")
     args = ap.parse_args(argv)
@@ -476,16 +521,21 @@ def main(argv=None):
     for m in ("DMT", "Hertz", "Sneddon"):
         maps["module_" + m.lower()] = data.fit(m)
         print("  %s : médiane %.2f GPa" % (m, np.nanmedian(maps["module_" + m.lower()])))
-    jkr = None
+    jkr = jkr_app = None
     if not args.no_jkr:
         jkr = data.fit("JKR")
         maps["module_jkr"] = jkr
-        print("  JKR : médiane %.2f GPa" % np.nanmedian(jkr))
+        print("  JKR (retrait) : médiane %.2f GPa" % np.nanmedian(jkr))
+        jkr_app = data.fit("JKR app")
+        maps["module_jkr_app"] = jkr_app
+        print("  JKR app (approche, protocole Bruker) : médiane %.2f GPa"
+              % np.nanmedian(jkr_app))
     data.drop_curves()
 
     channels = [("Topographie (Height Sensor)",
                  (data.h_rel + DEFAULTS["abs_offset_nm"]) * 1e-9, "m")]
     for key, unit in [("module_dmt", "GPa"), ("module_jkr", "GPa"),
+                      ("module_jkr_app", "GPa"),
                       ("module_hertz", "GPa"), ("module_sneddon", "GPa"),
                       ("adhesion", "nN"), ("dissipation", "nN·nm")]:
         if key in maps and np.isfinite(maps[key]).any():
@@ -532,8 +582,10 @@ def main(argv=None):
                 % (np.nanmedian(maps["module_hertz"]), np.nanmedian(maps["module_dmt"]),
                    np.nanmedian(maps["module_sneddon"])))
         if jkr is not None:
-            f.write(" | JKR %.2f GPa" % np.nanmedian(jkr))
-        f.write("\n")
+            f.write(" | JKR retrait %.2f" % np.nanmedian(jkr))
+        if jkr_app is not None:
+            f.write(" | JKR app (Bruker) %.2f" % np.nanmedian(jkr_app))
+        f.write(" GPa\n")
     print("  -> sorties dans %s/" % out)
 
 

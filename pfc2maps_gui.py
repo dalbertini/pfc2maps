@@ -4,6 +4,17 @@
 pfc2maps — interface de travail (Tkinter, zéro dépendance en plus)
 ================================================================
 EN DÉVELOPPEMENT / DEBUG — v0.2.3-dev
+
+    python pfc2maps_gui.py
+
+* Ouvrir un .pfc (lecture par morceaux, gros fichiers OK)
+* Panneau métadonnées : pointe + surface
+* Cartes : topographie, adhésion, module
+* Choix du modèle de fit : Hertz / DMT / Sneddon / JKR / JKR app (approche, protocole Bruker)
+* Curseurs d'échelle Z de la topographie (nm absolus, +25 % de marge)
+* Coefficient de Poisson modifiable (défaut 0.30)
+* Habillage sombre (v0.2.3), journal pfc2maps_gui.log
+* Roadmap v0.3 : zones dessinées à la main, un modèle ET un Poisson par zone
 """
 import os
 import queue
@@ -16,28 +27,28 @@ from tkinter import ttk, filedialog, messagebox
 
 import numpy as np
 
-try:
-    import pfc2maps as p2m
-except ImportError:
-    p2m = None
+import pfc2maps as p2m
 
-__version__ = getattr(p2m, "__version__", "0.2.3-dev")
+__version__ = p2m.__version__
 
 LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pfc2maps_gui.log")
 
-BG = "#1b1c22"
-PANEL = "#262833"
-FIELD = "#17181d"
-FG = "#e8e9ee"
-MUTED = "#9aa0b0"
-ACCENT = "#5aa2ff"
-OK = "#3ecf8e"
-WARN = "#e0a24a"
-DANGER = "#e05a5a"
-EDGE = "#3a3d4a"
+# ---------------------------------------------------------------- habillage
+BG = "#1b1c22"        # fond général
+PANEL = "#262833"     # panneaux / barres
+FIELD = "#17181d"     # champs de texte
+FG = "#e8e9ee"        # texte principal
+MUTED = "#9aa0b0"     # texte secondaire
+ACCENT = "#5aa2ff"    # boutons / titres
+OK = "#3ecf8e"        # succès
+WARN = "#e0a24a"      # attention / debug
+DANGER = "#e05a5a"    # erreurs
+EDGE = "#3a3d4a"      # séparations
 
 
 def log(msg):
+    """Journal d'erreurs a cote du script : si l'interface parait figee,
+    tout est trace ici (pfc2maps_gui.log)."""
     try:
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
@@ -47,6 +58,8 @@ def log(msg):
 
 COLORMAPS = {"topo": "afmhot", "adhesion": "cividis", "module": "viridis"}
 
+# Marges par défaut (réglages validés par David dans le Subplot config tool,
+# arrondis) : appliquées à chaque dessin, identiques pour tous les fichiers.
 LAYOUT = {"left": 0.03, "bottom": 0.12, "right": 0.90,
           "top": 0.92, "wspace": 0.25, "hspace": 0.19}
 
@@ -59,12 +72,13 @@ class Gui(object):
         root.configure(bg=BG)
         self._style()
         self.q = queue.Queue()
-        self.data = None
-        self.fit_cache = {}
-        self.cbs = {}
+        self.data = None          # p2m.PfcData
+        self.fit_cache = {}       # modele -> carte
+        self.cbs = {}             # ax -> colorbar (une seule par axe !)
         self._build()
         self._poll()
 
+    # ---------------------------------------------------------------- style
     def _style(self):
         st = ttk.Style(self.root)
         try:
@@ -102,7 +116,9 @@ class Gui(object):
                      borderwidth=0, thickness=8)
         st.configure("TSeparator", background=EDGE)
 
+    # ------------------------------------------------------------------ UI
     def _build(self):
+        # ------- barre du haut
         top = ttk.Frame(self.root, style="Panel.TFrame"); top.pack(fill="x", padx=0, pady=0)
         inner = ttk.Frame(top, style="Panel.TFrame"); inner.pack(fill="x", padx=12, pady=8)
         ttk.Label(inner, text="pfc2maps", style="Title.TLabel",
@@ -124,6 +140,7 @@ class Gui(object):
         self.lbl_file.pack(side="right", padx=4)
 
         body = ttk.Frame(self.root); body.pack(fill="both", expand=True, padx=12, pady=10)
+        # ------- panneau gauche
         left = ttk.Frame(body, style="Panel.TFrame", width=330)
         left.pack(side="left", fill="y", padx=(0, 10))
         left.pack_propagate(False)
@@ -144,6 +161,7 @@ class Gui(object):
         ttk.Button(left, text="Copier le header (debug)",
                    command=self.copy_header).pack(anchor="w", padx=12, pady=(6, 0))
 
+        # --- Poisson modifiable -------------------------------------------
         sect("Surface — coefficient de Poisson ν")
         po = ttk.Frame(left, style="Panel.TFrame"); po.pack(fill="x", padx=12, pady=(0, 2))
         self.ent_nu = ttk.Entry(po, width=8, font=("Consolas", 11, "bold"))
@@ -165,6 +183,7 @@ class Gui(object):
         ttk.Label(left, text="R² < seuil → point rejeté (transparent sur la carte).\nBaisser le seuil accepte plus de points, au prix de la fiabilité.",
                   style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
 
+        # --- Échelle Z topo (nm) ---------------------------------------------
         sect("Échelle Z topo (nm)")
         zr = ttk.Frame(left, style="Panel.TFrame"); zr.pack(fill="x", padx=12)
         self.scl_min = tk.Scale(zr, from_=0, to=850, orient="horizontal", length=115,
@@ -185,10 +204,11 @@ class Gui(object):
                                     font=("Consolas", 8))
         self.lbl_zrange.pack(anchor="w", padx=12, pady=(2, 0))
 
-        sect("Modèle de fit (branche retour)")
+        # --- Modèles --------------------------------------------------------
+        sect("Modèle de fit (retrait, sauf JKR app : approche)")
         self.model = tk.StringVar(value="DMT")
-        for m in ("Hertz", "DMT", "Sneddon", "JKR"):
-            ttk.Radiobutton(left, text=m + ("  (long)" if m == "JKR" else ""),
+        for m in ("Hertz", "DMT", "Sneddon", "JKR", "JKR app"):
+            ttk.Radiobutton(left, text=m + ("  (long)" if m in ("JKR", "JKR app") else ""),
                             variable=self.model, value=m,
                             command=self.on_model_change).pack(anchor="w", padx=12)
         ttk.Label(left, text="v0.3 : zones à dessiner à la main,\nun modèle (et un ν) par zone",
@@ -197,6 +217,7 @@ class Gui(object):
                                   font=("Consolas", 9), justify="left")
         self.lbl_stats.pack(anchor="w", padx=12, pady=(8, 12))
 
+        # ------- zone graphique
         right = ttk.Frame(body); right.pack(side="left", fill="both", expand=True)
         import matplotlib
         matplotlib.use("TkAgg")
@@ -206,6 +227,7 @@ class Gui(object):
         self.axs = [self.fig.add_subplot(2, 2, i, facecolor=BG) for i in (1, 2, 3, 4)]
         self.canvas = FigureCanvasTkAgg(self.fig, master=right)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
+        # barre d'outils matplotlib raccordée au thème sombre
         tb = NavigationToolbar2Tk(self.canvas, right)
         tb.config(bg=PANEL, highlightthickness=0)
         for w in tb.winfo_children():
@@ -222,6 +244,7 @@ class Gui(object):
                       ha="right", va="bottom", fontsize=7, color=MUTED)
         self.fig.canvas.mpl_connect("button_press_event", self._on_click)
 
+    # ------------------------------------------------------- tâche de fond
     def _run_bg(self, fn, done_label):
         if getattr(self, "busy", False):
             self.lbl_state.config(text="un calcul est déjà en cours…", foreground=WARN)
@@ -266,6 +289,7 @@ class Gui(object):
             pass
         self.root.after(200, self._poll)
 
+    # ------------------------------------------------------------- actions
     def open_file(self):
         path = filedialog.askopenfilename(
             title="Choisir un fichier .pfc",
@@ -279,7 +303,7 @@ class Gui(object):
         self.lbl_stats.config(text="")
 
         def load():
-            data = p2m.PfcData(path)
+            data = p2m.PfcData(path)          # lecture par morceaux, thread séparé
             def done():
                 self.data = data
                 self.ent_nu.delete(0, "end")
@@ -306,6 +330,7 @@ class Gui(object):
         self._run_bg(work, "module %s calculé" % model)
 
     def apply_nu(self):
+        """Poisson modifiable : met à jour nu puis INVALIDE tous les fits."""
         if self.data is None:
             messagebox.showinfo("pfc2maps", "Ouvre d'abord un .pfc")
             return
@@ -318,8 +343,8 @@ class Gui(object):
             messagebox.showerror("pfc2maps", "ν doit être entre 0 et 0.5")
             return
         self.data.nu = nu
-        p2m.NU = nu
-        self.fit_cache.clear()
+        p2m.NU = nu                      # utilisé par tous les fits
+        self.fit_cache.clear()           # les cartes de module sont invalidées
         self._fill_meta()
         self.on_model_change()
 
@@ -337,7 +362,7 @@ class Gui(object):
             messagebox.showerror("pfc2maps", "R² doit être entre 0 et 1")
             return
         p2m.R2_MIN = r2
-        self.fit_cache.clear()
+        self.fit_cache.clear()           # les cartes de module sont invalidées
         self.on_model_change()
 
     def copy_header(self):
@@ -347,6 +372,7 @@ class Gui(object):
         self.root.clipboard_append(self.data.meta.get("header_text", ""))
         self.lbl_state.config(text="header copié", foreground=OK)
 
+    # ------------------------------------------------------------- rendu
     def _fill_meta(self):
         d = self.data; m = d.meta
         def g(k, dflt="?"):
@@ -434,9 +460,9 @@ class Gui(object):
             dg = p2m.LAST_DMT_DIAG
             rej = dg["total"] - dg["ok"]
             extra = ("\nDMT rejets : %d/%d px (%.1f %%) — R² %d | pente %d |"
-                      " prof. %d | courbe invalide %d"
-                      % (rej, dg["total"], 100.0 * rej / dg["total"],
-                         dg["r2"], dg["pente"], dg["profondeur"], dg["invalide"]))
+                     " prof. %d | courbe invalide %d"
+                     % (rej, dg["total"], 100.0 * rej / dg["total"],
+                        dg["r2"], dg["pente"], dg["profondeur"], dg["invalide"]))
         self.lbl_stats.config(text=(self.lbl_stats.cget("text")
                                     + "\n%s : méd %.2f GPa (%d/%d fits)" % (model, np.nanmedian(E), np.isfinite(E).sum(), E.size)
                                     + extra))
