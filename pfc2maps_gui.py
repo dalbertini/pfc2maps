@@ -70,6 +70,7 @@ class Gui(object):
         root.title("pfc2maps v%s — EN DÉVELOPPEMENT (debug)" % __version__)
         root.geometry("1300x850")
         root.configure(bg=BG)
+        self._dark_titlebar(root)
         self._style()
         self.q = queue.Queue()
         self.data = None          # p2m.PfcData
@@ -79,6 +80,23 @@ class Gui(object):
         self._poll()
 
     # ---------------------------------------------------------------- style
+    @staticmethod
+    def _dark_titlebar(root):
+        """Barre de titre Windows sombre (DWMWA_USE_IMMERSIVE_DARK_MODE).
+        Silencieux hors Windows ou si DWM indisponible."""
+        try:
+            import sys as _sys
+            if _sys.platform != "win32":
+                return
+            import ctypes
+            hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+            for attr in (20, 19):   # 20 = Win10 1809+, 19 = builds antérieurs
+                if ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                        hwnd, attr, ctypes.byref(ctypes.c_int(1)), 4) == 0:
+                    break
+        except Exception:
+            pass
+
     def _style(self):
         st = ttk.Style(self.root)
         try:
@@ -125,6 +143,14 @@ class Gui(object):
         st.configure("TProgressbar", troughcolor=PANEL, background=OK,
                      borderwidth=0, thickness=8)
         st.configure("TSeparator", background=EDGE)
+        st.configure("TNotebook", background=BG, borderwidth=0,
+                     tabmargins=(6, 6, 6, 0))
+        st.configure("TNotebook.Tab", background="#2a2c36", foreground=MUTED,
+                     borderwidth=0, padding=(14, 6),
+                     font=("Segoe UI", 9, "bold"))
+        st.map("TNotebook.Tab",
+               background=[("selected", "#343746")],
+               foreground=[("selected", ACCENT)])
 
     # ------------------------------------------------------------------ UI
     def _build(self):
@@ -165,7 +191,7 @@ class Gui(object):
             ttk.Separator(p).pack(fill="x", padx=12, pady=(0, 6))
 
         sect("Métadonnées")
-        self.txt_meta = tk.Text(left, height=14, width=40, font=("Consolas", 9),
+        self.txt_meta = tk.Text(left, height=20, width=40, font=("Consolas", 9),
                                 bg=FIELD, fg=FG, insertbackground=FG,
                                 relief="flat", padx=8, pady=6,
                                 highlightthickness=1,
@@ -195,54 +221,66 @@ class Gui(object):
                                     font=("Consolas", 8))
         self.lbl_zrange.pack(anchor="w", padx=12, pady=(2, 0))
 
-        # ------- bloc de droite : modèles de fit & paramètres ---------------
-        fblock = ttk.Frame(body, style="Panel.TFrame", width=290)
+        # ------- bloc de droite : onglets modèles de fit / paramètres --------
+        fblock = ttk.Notebook(body)
         fblock.pack(side="right", fill="y", padx=(10, 0))
-        fblock.pack_propagate(False)
+        tab_mod = ttk.Frame(fblock, style="Panel.TFrame")
+        tab_par = ttk.Frame(fblock, style="Panel.TFrame")
+        for tb in (tab_mod, tab_par):
+            tb.configure(width=282)
+            tb.pack_propagate(False)
+        fblock.add(tab_mod, text=" Modèles de fit ")
+        fblock.add(tab_par, text=" Paramètres du fit ")
 
-        # --- Modèles --------------------------------------------------------
-        sect("Modèle de fit (retrait, sauf JKR app : approche)", fblock)
+        # --- onglet 1 : modèles + stats --------------------------------------
+        sect("Modèle de fit", tab_mod)
         self.model = tk.StringVar(value="DMT")
         for m in ("Hertz", "DMT", "Sneddon", "JKR", "JKR app"):
-            ttk.Radiobutton(fblock, text=m + ("  (long)" if m in ("JKR", "JKR app") else ""),
+            ttk.Radiobutton(tab_mod, text=m + ("  (long)" if m in ("JKR", "JKR app") else ""),
                             variable=self.model, value=m,
                             command=self.on_model_change).pack(anchor="w", padx=12)
-        ttk.Label(fblock, text="v0.3 : zones à dessiner à la main,\nun modèle (et un ν) par zone",
-                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(6, 0))
-        self.lbl_stats = ttk.Label(fblock, text="", style="Muted.TLabel",
-                                  font=("Consolas", 9), justify="left")
+        ttk.Label(tab_mod, text="Retrait (pic → pull-off), sauf JKR app : approche (snap-in → pic, protocole Bruker).",
+                  style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
+                  justify="left").pack(anchor="w", padx=12, pady=(6, 0))
+        self.lbl_stats = ttk.Label(tab_mod, text="", style="Muted.TLabel",
+                                  font=("Consolas", 9), justify="left",
+                                  wraplength=252)
         self.lbl_stats.pack(anchor="w", padx=12, pady=(8, 12))
+        ttk.Label(tab_mod, text="v0.3 : zones à dessiner à la main, un modèle (et un ν) par zone.",
+                  style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
+                  justify="left").pack(side="bottom", anchor="w", padx=12, pady=(8, 12))
 
-        # --- Poisson modifiable (influence tous les fits) ---------------------
-        sect("Surface — coefficient de Poisson ν", fblock)
-        po = ttk.Frame(fblock, style="Panel.TFrame"); po.pack(fill="x", padx=12, pady=(0, 2))
+        # --- onglet 2 : paramètres (ν, R², baseline) --------------------------
+        sect("Surface — coefficient de Poisson ν", tab_par)
+        po = ttk.Frame(tab_par, style="Panel.TFrame"); po.pack(fill="x", padx=12, pady=(0, 2))
         self.ent_nu = ttk.Entry(po, width=8, font=("Consolas", 11, "bold"))
         self.ent_nu.insert(0, "0.30")
         self.ent_nu.pack(side="left", padx=(0, 8))
         ttk.Button(po, text="Appliquer (recalcule)",
                    command=self.apply_nu).pack(side="left")
-        ttk.Label(fblock, text="ν par défaut 0.30, modifiable à tout moment.\nv0.3 : un ν PAR ZONE (ex. 0.30 / 0.50)",
-                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
+        ttk.Label(tab_par, text="ν par défaut 0.30, modifiable à tout moment. v0.3 : un ν PAR ZONE (ex. 0.30 / 0.50).",
+                  style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
+                  justify="left").pack(anchor="w", padx=12, pady=(2, 0))
 
-        # --- Seuil R² DMT (rejets) -------------------------------------------
-        sect("Fit DMT — seuil de qualité R² min", fblock)
-        rr = ttk.Frame(fblock, style="Panel.TFrame"); rr.pack(fill="x", padx=12, pady=(0, 2))
+        sect("Fit DMT — seuil de qualité R² min", tab_par)
+        rr = ttk.Frame(tab_par, style="Panel.TFrame"); rr.pack(fill="x", padx=12, pady=(0, 2))
         self.ent_r2 = ttk.Entry(rr, width=8, font=("Consolas", 11, "bold"))
         self.ent_r2.insert(0, "0.80")
         self.ent_r2.pack(side="left", padx=(0, 8))
         ttk.Button(rr, text="Appliquer (recalcule DMT)",
                    command=self.apply_r2).pack(side="left")
-        ttk.Label(fblock, text="R² < seuil → point rejeté (transparent sur la carte).\nBaisser le seuil accepte plus de points, au prix de la fiabilité.",
-                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
+        ttk.Label(tab_par, text="R² < seuil → point rejeté (transparent sur la carte). Baisser le seuil accepte plus de points, au prix de la fiabilité.",
+                  style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
+                  justify="left").pack(anchor="w", padx=12, pady=(2, 0))
 
-        # --- Baseline force (fit apex) ---------------------------------------
-        sect("Baseline force — fit linéaire apex", fblock)
+        sect("Baseline force — fit linéaire apex", tab_par)
         self.bl_apex = tk.BooleanVar(value=False)
-        ttk.Checkbutton(fblock, text="Corriger la baseline (fit apex 140-220)",
+        ttk.Checkbutton(tab_par, text="Corriger la baseline (fit apex 140-220)",
                         variable=self.bl_apex,
                         command=self.on_baseline_change).pack(anchor="w", padx=12)
-        ttk.Label(fblock, text="OFF par défaut. ON : fit linéaire sur la région\nloin de la surface, calibré contre Bruker (JKR app corr 0.806).",
-                  style="Warn.TLabel", font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 0))
+        ttk.Label(tab_par, text="OFF par défaut. ON : fit linéaire sur la région loin de la surface, calibré contre Bruker (JKR app corr 0.806).",
+                  style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
+                  justify="left").pack(anchor="w", padx=12, pady=(2, 0))
 
         # ------- zone graphique
         right = ttk.Frame(body); right.pack(side="left", fill="both", expand=True)
@@ -510,9 +548,13 @@ class Gui(object):
                      " prof. %d | courbe invalide %d"
                      % (rej, dg["total"], 100.0 * rej / dg["total"],
                         dg["r2"], dg["pente"], dg["profondeur"], dg["invalide"]))
-        self.lbl_stats.config(text=(self.lbl_stats.cget("text")
-                                    + "\n%s : méd %.2f GPa (%d/%d fits)" % (model, np.nanmedian(E), np.isfinite(E).sum(), E.size)
-                                    + extra))
+        txt = (self.lbl_stats.cget("text")
+               + "\n%s : méd %.2f GPa (%d/%d fits)" % (model, np.nanmedian(E), np.isfinite(E).sum(), E.size)
+               + extra)
+        # historique borné : les stats s'accumulaient à chaque modèle et
+        # poussaient le contenu de l'onglet (risque soulevé par David)
+        lines = [l for l in txt.split("\n") if l.strip()]
+        self.lbl_stats.config(text="\n".join(lines[-8:]))
         self.fig.subplots_adjust(**LAYOUT)
         self.canvas.draw()
 
