@@ -14,6 +14,8 @@ EN DÉVELOPPEMENT / DEBUG — v0.2.3-dev
 * Curseurs d'échelle Z de la topographie (nm absolus, +25 % de marge)
 * Coefficient de Poisson modifiable (défaut 0.30)
 * Habillage sombre (v0.2.3), journal pfc2maps_gui.log
+* Zones manuelles (v0.3) : rectangle ou polygone dessiné sur les cartes,
+  un modèle ET un ν par zone, carte module composite
 * Roadmap v0.3 : zones dessinées à la main, un modèle ET un Poisson par zone
 """
 import os
@@ -75,6 +77,12 @@ class Gui(object):
         self.data = None          # p2m.PfcData
         self.fit_cache = {}       # modele -> carte
         self.cbs = {}             # ax -> colorbar (une seule par axe !)
+        self.zones = []           # v0.3 : zones manuelles (modèle + ν chacune)
+        self.zi = 0
+        self.draw_mode = None     # None | "rect" | "poly"
+        self._poly = []
+        self._preview = []
+        self._r0 = None
         self._build()
         self._poll()
 
@@ -133,6 +141,13 @@ class Gui(object):
         st.map("TNotebook.Tab",
                background=[("selected", "#343746")],
                foreground=[("selected", ACCENT)])
+        st.configure("TCombobox", fieldbackground=FIELD, background="#343746",
+                     foreground=FG, arrowcolor=FG, bordercolor=EDGE,
+                     lightcolor=EDGE, darkcolor=EDGE)
+        self.root.option_add("*TCombobox*Listbox.background", FIELD)
+        self.root.option_add("*TCombobox*Listbox.foreground", FG)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "#0d0f14")
 
     # ------------------------------------------------------------------ UI
     def _build(self):
@@ -264,6 +279,22 @@ class Gui(object):
                   style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
                   justify="left").pack(anchor="w", padx=12, pady=(2, 0))
 
+        sect("Zones manuelles — modèle et ν par zone (v0.3)", tab_par)
+        zb = ttk.Frame(tab_par, style="Panel.TFrame"); zb.pack(fill="x", padx=12, pady=(0, 2))
+        self.btn_rect = ttk.Button(zb, text="Rectangle", width=8,
+                                   command=lambda: self._set_draw_mode("rect"))
+        self.btn_rect.pack(side="left", padx=(0, 4))
+        self.btn_poly = ttk.Button(zb, text="Polygone", width=8,
+                                   command=lambda: self._set_draw_mode("poly"))
+        self.btn_poly.pack(side="left", padx=(0, 4))
+        ttk.Button(zb, text="Tout effacer", width=10,
+                   command=self._zones_clear).pack(side="left")
+        self.zones_box = ttk.Frame(tab_par, style="Panel.TFrame")
+        self.zones_box.pack(fill="x", padx=12, pady=(2, 0))
+        ttk.Label(tab_par, text="Rectangle : glisser sur une carte. Polygone : cliquer les sommets, double-clic pour fermer. Chaque zone porte son modèle et son ν ; les pixels hors zones gardent le modèle global.",
+                  style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
+                  justify="left").pack(anchor="w", padx=12, pady=(2, 0))
+
         # ------- zone graphique
         right = ttk.Frame(body); right.pack(side="left", fill="both", expand=True)
         import matplotlib
@@ -290,6 +321,7 @@ class Gui(object):
         self.fig.text(0.995, 0.003, "pfc2maps v%s — EN DÉVELOPPEMENT" % __version__,
                       ha="right", va="bottom", fontsize=7, color=MUTED)
         self.fig.canvas.mpl_connect("button_press_event", self._on_click)
+        self.fig.canvas.mpl_connect("button_release_event", self._on_draw_release)
 
     # ------------------------------------------------------- tâche de fond
     def _run_bg(self, fn, done_label):
@@ -348,6 +380,9 @@ class Gui(object):
         self.lbl_state.config(text="décodage…", foreground=WARN)
         self.fit_cache.clear()
         self.lbl_stats.config(text="")
+        self.zones = []                  # les masques dépendent de la résolution
+        self.zi = 0
+        self._refresh_zone_rows()
 
         def load():
             data = p2m.PfcData(path)          # lecture par morceaux, thread séparé
@@ -372,7 +407,12 @@ class Gui(object):
             E = self.data.fit(model)
             def done():
                 self.fit_cache[model] = E
-                self._draw_module(E, model)
+                if self.zones:
+                    self._draw_composite_module()
+                    if any(z["emap"] is None for z in self.zones):
+                        self._fit_zones_async()
+                else:
+                    self._draw_module(E, model)
             return done
         self._run_bg(work, "module %s calculé" % model)
 
@@ -392,6 +432,8 @@ class Gui(object):
         self.data.nu = nu
         p2m.NU = nu                      # utilisé par tous les fits
         self.fit_cache.clear()           # les cartes de module sont invalidées
+        for z in self.zones:
+            z["emap"] = None             # les zones aussi (ν global -> défaut)
         self._fill_meta()
         self.on_model_change()
 
@@ -410,6 +452,8 @@ class Gui(object):
             return
         p2m.R2_MIN = r2
         self.fit_cache.clear()           # les cartes de module sont invalidées
+        for z in self.zones:
+            z["emap"] = None
         self.on_model_change()
 
     def on_baseline_change(self):
@@ -424,6 +468,8 @@ class Gui(object):
             return
 
         def work():
+            for z in self.zones:
+                z["emap"] = None         # la force a changé -> tout refitter
             self.data.set_baseline(mode)
             def done():
                 self.fit_cache.clear()
@@ -542,7 +588,11 @@ class Gui(object):
 
     def _on_click(self, event):
         """Temps réel : clic sur topo / adhésion / module -> courbe du
-        pixel en figure 4 ; clic sur la figure 4 -> retour à la moyenne."""
+        pixel en figure 4 ; clic sur la figure 4 -> retour à la moyenne.
+        En mode dessin : délégue au traceur de zones."""
+        if self.draw_mode:
+            self._on_draw_press(event)
+            return
         if event.inaxes is None or event.xdata is None or event.ydata is None:
             return
         if event.inaxes is self.axs[3]:
@@ -557,6 +607,258 @@ class Gui(object):
             return
         self._draw_pixel_curve(row, col)
         self.canvas.draw_idle()
+
+    # ----------------------------------------------- zones manuelles (v0.3)
+    ZONE_COLORS = ("#5aa2ff", "#3ecf8e", "#e0a24a", "#e05a5a", "#c17bef", "#5ad4e0")
+
+    def _set_draw_mode(self, mode):
+        """Mode de dessin : None (clic = courbe pixel), 'rect' ou 'poly'.
+        Re-cliquer sur le même bouton pour revenir au mode normal."""
+        if self.data is None:
+            messagebox.showinfo("pfc2maps", "Ouvre d'abord un .pfc")
+            return
+        self.draw_mode = mode if mode != self.draw_mode else None
+        for btn, m in ((self.btn_rect, "rect"), (self.btn_poly, "poly")):
+            btn.state(["pressed" if self.draw_mode == m else "!pressed"])
+        self._clear_preview()
+        self._poly = []
+        if self.draw_mode:
+            self.lbl_state.config(text="dessin %s : %s" % (
+                self.draw_mode,
+                "glisser sur une carte" if self.draw_mode == "rect"
+                else "clics = sommets, double-clic = fermer"), foreground=WARN)
+        else:
+            self.lbl_state.config(text="", foreground=OK)
+
+    def _px_xy(self, xd, yd):
+        """(xdata, ydata) en nm -> (col, row) en pixels, bornés."""
+        d = self.data
+        c = int(round(xd / d.scan_x_nm * d.xres))
+        r = int(round(yd / d.scan_y_nm * d.yres))
+        return min(max(c, 0), d.xres - 1), min(max(r, 0), d.yres - 1)
+
+    def _clear_preview(self):
+        for a in self._preview:
+            try:
+                a.remove()
+            except Exception:
+                pass
+        self._preview = []
+        self.canvas.draw_idle()
+
+    def _on_draw_press(self, event):
+        if event.inaxes is None or self.data is None:
+            return
+        if self.draw_mode == "rect":
+            self._r0 = (event.xdata, event.ydata)
+        elif self.draw_mode == "poly":
+            if getattr(event, "dblclick", False):
+                self._close_poly()
+            else:
+                self._poly.append((event.xdata, event.ydata))
+                self._clear_preview()
+                for ax in self.axs[:3]:
+                    (ln,) = ax.plot([p[0] for p in self._poly],
+                                    [p[1] for p in self._poly],
+                                    "--o", lw=1, ms=3, color=WARN)
+                    self._preview.append(ln)
+                self.canvas.draw_idle()
+
+    def _on_draw_release(self, event):
+        if self.draw_mode != "rect" or self._r0 is None:
+            return
+        if event.inaxes is None or self.data is None:
+            self._r0 = None
+            return
+        x0, y0 = self._r0
+        self._r0 = None
+        c0, r0 = self._px_xy(x0, y0)
+        c1, r1 = self._px_xy(event.xdata, event.ydata)
+        if abs(c1 - c0) < 2 or abs(r1 - r0) < 2:
+            return
+        mask = np.zeros((self.data.yres, self.data.xres), dtype=bool)
+        mask[min(r0, r1):max(r0, r1) + 1, min(c0, c1):max(c0, c1) + 1] = True
+        pts = [(x0, y0), (x0, event.ydata),
+               (event.xdata, event.ydata), (event.xdata, y0)]
+        self._add_zone(mask, pts, "rect")
+
+    def _close_poly(self):
+        if len(self._poly) < 3:
+            self._clear_preview()
+            self._poly = []
+            return
+        from matplotlib.path import Path
+        d = self.data
+        pts_px = [self._px_xy(x, y) for x, y in self._poly]
+        path = Path(pts_px)
+        xx, yy = np.meshgrid(np.arange(d.xres), np.arange(d.yres))
+        mask = path.contains_points(
+            np.column_stack([xx.ravel(), yy.ravel()])).reshape(d.yres, d.xres)
+        pts = list(self._poly)
+        self._poly = []
+        self._clear_preview()
+        if mask.sum() < 10:
+            self.lbl_state.config(text="zone trop petite", foreground=WARN)
+            return
+        self._add_zone(mask, pts, "poly")
+
+    def _add_zone(self, mask, pts, kind):
+        self.zi += 1
+        try:
+            nu = float(self.ent_nu.get().replace(",", "."))
+        except ValueError:
+            nu = 0.30
+        z = {"name": "Z%d" % self.zi,
+             "color": self.ZONE_COLORS[(self.zi - 1) % len(self.ZONE_COLORS)],
+             "mask": mask, "pts": pts, "kind": kind, "artists": [],
+             "model": self.model.get(), "nu": nu, "emap": None}
+        self.zones.append(z)
+        self._refresh_zone_rows()
+        self._redraw_zone_overlays()
+        self._fit_zones_async()
+
+    def _refresh_zone_rows(self):
+        for w in self.zones_box.winfo_children():
+            w.destroy()
+        for z in self.zones:
+            fr = ttk.Frame(self.zones_box, style="Panel.TFrame")
+            fr.pack(fill="x", pady=1)
+            ttk.Label(fr, text="▪ " + z["name"], background=PANEL,
+                      foreground=z["color"],
+                      font=("Segoe UI", 9, "bold")).pack(side="left")
+            cb = ttk.Combobox(fr, values=("Hertz", "DMT", "Sneddon", "JKR", "JKR app"),
+                              width=8, state="readonly", font=("Consolas", 9))
+            cb.set(z["model"])
+            cb.pack(side="left", padx=(6, 2))
+            en = ttk.Entry(fr, width=4, font=("Consolas", 9))
+            en.insert(0, "%.2f" % z["nu"])
+            en.pack(side="left", padx=(0, 2))
+            cb.bind("<<ComboboxSelected>>",
+                    lambda e, z=z, cb=cb, en=en: self._zone_param(z, cb, en))
+            en.bind("<Return>",
+                    lambda e, z=z, cb=cb, en=en: self._zone_param(z, cb, en))
+            ttk.Button(fr, text="↻", width=3,
+                       command=lambda z=z, cb=cb, en=en: self._zone_param(z, cb, en)
+                       ).pack(side="left")
+            ttk.Button(fr, text="✕", width=3,
+                       command=lambda z=z: self._zone_del(z)).pack(side="left")
+
+    def _zone_param(self, z, cb, en):
+        """Modèle / ν d'une zone modifiés -> refit de cette zone."""
+        try:
+            nu = float(en.get().replace(",", "."))
+        except ValueError:
+            messagebox.showerror("pfc2maps", "ν invalide pour %s" % z["name"])
+            return
+        if not (0.0 < nu < 0.5):
+            messagebox.showerror("pfc2maps", "ν doit être entre 0 et 0.5")
+            return
+        z["model"] = cb.get()
+        z["nu"] = nu
+        z["emap"] = None
+        self._fit_zones_async()
+
+    def _zone_del(self, z):
+        for a in z.get("artists", []):
+            try:
+                a.remove()
+            except Exception:
+                pass
+        self.zones.remove(z)
+        self._refresh_zone_rows()
+        self._redraw_zone_overlays()
+        if self.data is not None:
+            self._draw_composite_module()
+
+    def _zones_clear(self):
+        for z in list(self.zones):
+            for a in z.get("artists", []):
+                try:
+                    a.remove()
+                except Exception:
+                    pass
+        self.zones = []
+        self.zi = 0
+        self._refresh_zone_rows()
+        if self.data is not None:
+            self.canvas.draw_idle()
+            self.on_model_change()
+
+    def _redraw_zone_overlays(self):
+        import matplotlib.patches as mpatches
+
+        def mkpatch(z):
+            if z["kind"] == "rect":
+                (x0, y0), _, (x1, y1), _ = z["pts"]
+                return mpatches.Rectangle((min(x0, x1), min(y0, y1)),
+                                          abs(x1 - x0), abs(y1 - y0),
+                                          fill=False, ec=z["color"], lw=1.6)
+            return mpatches.Polygon(z["pts"], closed=True, fill=False,
+                                    ec=z["color"], lw=1.6)
+
+        for z in self.zones:
+            for a in z.get("artists", []):
+                try:
+                    a.remove()
+                except Exception:
+                    pass
+            z["artists"] = []
+        for z in self.zones:
+            for ax in self.axs[:3]:
+                q = mkpatch(z)
+                ax.add_patch(q)
+                z["artists"].append(q)
+        self.canvas.draw_idle()
+
+    def _fit_zones_async(self):
+        """Fitte toutes les zones périmées (emap None) en UNE tâche de fond,
+        en positionnant p2m.NU zone par zone, puis redessine le composite."""
+        if self.data is None:
+            return
+        stale = [z for z in self.zones if z["emap"] is None]
+        if not stale:
+            self._draw_composite_module()
+            return
+
+        def work():
+            for z in stale:
+                p2m.NU = z["nu"]
+                z["emap"] = self.data.fit(z["model"])
+            p2m.NU = self.data.nu          # restaure le ν global
+
+            def done():
+                self._draw_composite_module()
+            return done
+        self._run_bg(work, "%d zone(s) fittée(s)" % len(stale))
+
+    def _draw_composite_module(self):
+        """Carte module composite : modèle + ν de CHAQUE zone, modèle global
+        pour les pixels hors zones. Les zones qui se chevauchent : la
+        dernière dessinée gagne."""
+        model = self.model.get()
+        base = self.fit_cache.get(model)
+        if base is None:
+            self.on_model_change()          # fit global d'abord, composite ensuite
+            return
+        E = base.copy()
+        txt = []
+        for z in self.zones:
+            if z["emap"] is None:
+                continue
+            m = z["mask"]
+            E[m] = z["emap"][m]
+            txt.append("%s %s ν=%.2f : méd %.2f GPa (%d px)"
+                       % (z["name"], z["model"], z["nu"],
+                          np.nanmedian(z["emap"][m]), int(m.sum())))
+        title = "Module (zones)" if self.zones else "Module (%s)" % model
+        self._imshow(self.axs[2], E, title, "GPa", COLORMAPS["module"])
+        if txt:
+            new = "composite : méd %.2f GPa\n%s" % (np.nanmedian(E), "\n".join(txt))
+            lines = [l for l in (self.lbl_stats.cget("text") + "\n" + new).split("\n")
+                     if l.strip()]
+            self.lbl_stats.config(text="\n".join(lines[-8:]))
+        self.fig.subplots_adjust(**LAYOUT)
+        self.canvas.draw()
 
     def _draw_pixel_curve(self, row, col):
         """Courbe de force COMPLETE (approche + retrait) du pixel (col, row),
