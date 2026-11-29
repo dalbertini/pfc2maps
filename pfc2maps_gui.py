@@ -745,8 +745,46 @@ class Gui(object):
             ttk.Button(fr, text="↻", width=3,
                        command=lambda z=z, cb=cb, en=en: self._zone_param(z, cb, en)
                        ).pack(side="left")
+            ttk.Button(fr, text="⤓", width=3,
+                       command=lambda z=z: self._zone_export(z)).pack(side="left")
             ttk.Button(fr, text="✕", width=3,
                        command=lambda z=z: self._zone_del(z)).pack(side="left")
+
+    def _zone_export(self, z):
+        """Exporte les valeurs de module de la zone (px fittés, hors NaN/rejets)
+        en CSV 1 colonne, pour histogramme dans LabPlot, Origin ou Excel."""
+        if z["emap"] is None:
+            messagebox.showinfo(
+                "Export %s" % z["name"],
+                "%s n'a pas encore de fit : clique ↻ ou relance le fit."
+                % z["name"])
+            return
+        m = z["mask"]
+        n_tot = int(m.sum())
+        vals = z["emap"][m]
+        vals = vals[np.isfinite(vals)]
+        if len(vals) == 0:
+            messagebox.showinfo(
+                "Export %s" % z["name"],
+                "Aucune valeur valide dans %s (fits tous rejetés)." % z["name"])
+            return
+        fn = filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            initialfile="pfc2maps_%s_%s.csv" % (z["name"], z["model"].replace(" ", "")),
+            title="Exporter les valeurs de %s" % z["name"],
+            filetypes=[("CSV", "*.csv"), ("Tous les fichiers", "*.*")])
+        if not fn:
+            return
+        with open(fn, "w", newline="") as f:
+            f.write("Module_GPa\n")
+            for v in vals:
+                f.write("%.6f\n" % v)
+        self.lbl_state.config(
+            text="%s : %d valeurs exportées (%d px rejetés) → %s"
+                 % (z["name"], len(vals), n_tot - len(vals), fn),
+            foreground=OK)
+        log("%s export CSV : %d valeurs (%d rejets) -> %s"
+            % (z["name"], len(vals), n_tot - len(vals), fn))
 
     def _zone_param(self, z, cb, en):
         """Modèle / ν d'une zone modifiés -> refit de cette zone."""
