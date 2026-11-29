@@ -426,8 +426,8 @@ class Gui(object):
         except ValueError:
             messagebox.showerror("pfc2maps", "ν invalide : %r" % self.ent_nu.get())
             return
-        if not (0.0 < nu < 0.5):
-            messagebox.showerror("pfc2maps", "ν doit être entre 0 et 0.5")
+        if not (0.0 < nu <= 0.5):
+            messagebox.showerror("pfc2maps", "ν doit être entre 0 (exclu) et 0.5 (inclus)")
             return
         self.data.nu = nu
         p2m.NU = nu                      # utilisé par tous les fits
@@ -751,8 +751,8 @@ class Gui(object):
         except ValueError:
             messagebox.showerror("pfc2maps", "ν invalide pour %s" % z["name"])
             return
-        if not (0.0 < nu < 0.5):
-            messagebox.showerror("pfc2maps", "ν doit être entre 0 et 0.5")
+        if not (0.0 < nu <= 0.5):
+            messagebox.showerror("pfc2maps", "ν doit être entre 0 (exclu) et 0.5 (inclus)")
             return
         z["model"] = cb.get()
         z["nu"] = nu
