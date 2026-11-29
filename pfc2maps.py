@@ -112,7 +112,16 @@ def parse_metadata(path):
                 pass
     meta["scan_rate"] = header_value(header, "Scan rate")
     meta["frame_dir"] = header_value(header, "Frame direction")
-    meta["scan_angle"] = header_value(header, "Scan angle")
+    # Angle de scan : la clé NanoScope est « Rotate Ang. » en RADIANS
+    # (ex. 1.5708 = 90 deg). Repli sur « Scan angle » (degrés) si absente.
+    ra = header_value(header, "Rotate Ang.")
+    if ra:
+        try:
+            meta["scan_angle"] = "%.1f deg" % (float(re.findall(r"[\d.]+", ra)[0]) * 180.0 / np.pi)
+        except (ValueError, IndexError):
+            meta["scan_angle"] = ra
+    else:
+        meta["scan_angle"] = header_value(header, "Scan angle")
     for hk, mk in [("Cantilever", "cantilever"), ("Tip", "tip"),
                    ("Sample", "sample"), ("Operator", "operator")]:
         meta[mk] = header_value(header, hk)
