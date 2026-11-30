@@ -876,8 +876,6 @@ class Gui(object):
                               width=8, state="readonly", font=("Consolas", 9))
             cb.set(z["model"])
             cb.pack(side="left", padx=(6, 2))
-            cb.bind("<<ComboboxSelected>>",
-                    lambda e, z=z, cb=cb, en=en: self._zone_param(z, cb, en))
             fr2 = ttk.Frame(self.zones_box, style="Panel.TFrame")
             fr2.pack(fill="x", pady=(0, 1))
             ttk.Label(fr2, text="ν =", background=PANEL, foreground=MUTED,
@@ -885,6 +883,8 @@ class Gui(object):
             en = ttk.Entry(fr2, width=4, font=("Consolas", 9))
             en.insert(0, "%.2f" % z["nu"])
             en.pack(side="left", padx=(3, 2))
+            cb.bind("<<ComboboxSelected>>",
+                    lambda e, z=z, cb=cb, en=en: self._zone_param(z, cb, en))
             en.bind("<Return>",
                     lambda e, z=z, cb=cb, en=en: self._zone_param(z, cb, en))
             ttk.Button(fr2, text="↻", width=2,
