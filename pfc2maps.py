@@ -4,7 +4,7 @@
 pfc2maps — décodeur de fichiers .pfc (PeakForce QNM Capture, Bruker NanoScope 10)
 ================================================================================
 
-EN DÉVELOPPEMENT / DEBUG — v0.3.0-dev
+PRÉ-VERSION — v0.3.0
 Validé sur un seul fichier de référence à ce jour (voir README, section Statut).
 Les hypothèses non validées sont marquées "HYPOTHÈSE" dans le code.
 
@@ -33,7 +33,7 @@ import argparse
 
 import numpy as np
 
-__version__ = "0.3.0-dev"
+__version__ = "0.3.0"
 
 DEFAULTS = {
     "tip_radius_nm": 32.0,       # R (pointe RTESPA-300-30)
@@ -547,7 +547,7 @@ class PfcData(object):
 # CLI
 # ---------------------------------------------------------------------------
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Décodeur .pfc PeakForce QNM (v%s, EN DÉVELOPPEMENT)" % __version__)
+    ap = argparse.ArgumentParser(description="Décodeur .pfc PeakForce QNM (v%s, pré-version)" % __version__)
     ap.add_argument("pfc", help="fichier .pfc")
     ap.add_argument("--outdir", default=None)
     ap.add_argument("--no-jkr", action="store_true", help="passer les fits JKR (long)")
@@ -559,7 +559,7 @@ def main(argv=None):
     out = args.outdir or (base + "_pfc2maps")
     os.makedirs(out, exist_ok=True)
 
-    print("[%s v%s — EN DÉVELOPPEMENT] Décodage de %s" % (base, __version__, args.pfc))
+    print("[%s v%s — pré-version] Décodage de %s" % (base, __version__, args.pfc))
     data = PfcData(args.pfc)
     if args.amplitude:
         data.amp = args.amplitude
@@ -618,7 +618,7 @@ def main(argv=None):
 
     m = data.meta
     with open(os.path.join(out, base + "_metadata.txt"), "w", encoding="utf-8") as f:
-        f.write("pfc2maps v%s (EN DÉVELOPPEMENT) — %s\n" % (__version__, base))
+        f.write("pfc2maps v%s (pré-version) — %s\n" % (__version__, base))
         f.write("développé avec l'aide de Mistral AI\n")
         f.write("fichier : %s (%d octets)\n\n" % (args.pfc, os.path.getsize(args.pfc)))
         f.write("[header]\nscan %g x %g nm | %d x %d px | rate %s | angle %s | frame %s\n"

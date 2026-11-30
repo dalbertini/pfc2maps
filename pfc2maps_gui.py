@@ -3,7 +3,7 @@
 """
 pfc2maps — interface de travail (Tkinter, zéro dépendance en plus)
 ================================================================
-EN DÉVELOPPEMENT / DEBUG — v0.2.3-dev
+PRÉ-VERSION — v0.3.0 (zones manuelles, export CSV)
 
     python pfc2maps_gui.py
 
@@ -16,7 +16,8 @@ EN DÉVELOPPEMENT / DEBUG — v0.2.3-dev
 * Habillage sombre (v0.2.3), journal pfc2maps_gui.log
 * Zones manuelles (v0.3) : rectangle ou polygone dessiné sur les cartes,
   un modèle ET un ν par zone, carte module composite
-* Roadmap v0.3 : zones dessinées à la main, un modèle ET un Poisson par zone
+* Export CSV par zone (bouton ⤓) → histogramme dans tools/csv2stats.py
+* Roadmap v0.4 : Maugis-Dugdale
 """
 import os
 import queue
@@ -69,7 +70,7 @@ LAYOUT = {"left": 0.03, "bottom": 0.12, "right": 0.90,
 class Gui(object):
     def __init__(self, root):
         self.root = root
-        root.title("pfc2maps v%s — EN DÉVELOPPEMENT (debug)" % __version__)
+        root.title("pfc2maps v%s — PRÉ-VERSION" % __version__)
         root.geometry("1300x850")
         root.configure(bg=BG)
         self._style()
@@ -158,7 +159,7 @@ class Gui(object):
                   font=("Segoe UI", 13, "bold")).pack(side="left")
         ttk.Label(inner, text="  v%s" % __version__, style="Title.TLabel",
                   font=("Segoe UI", 10)).pack(side="left", pady=(3, 0))
-        ttk.Label(inner, text="EN DÉVELOPPEMENT / DEBUG", foreground=WARN,
+        ttk.Label(inner, text="PRÉ-VERSION 0.3.0", foreground=WARN,
                   background=PANEL, font=("Segoe UI", 8, "bold")
                   ).pack(side="left", padx=12, pady=(4, 0))
         ttk.Label(inner, text="· aidé par Mistral AI", style="Title.TLabel",
@@ -318,7 +319,7 @@ class Gui(object):
                                  "Module", "Courbe moyenne")):
             self.axs[i].set_title(ttl, fontsize=10, color=FG)
             self.axs[i].set_axis_off()
-        self.fig.text(0.995, 0.003, "pfc2maps v%s — EN DÉVELOPPEMENT" % __version__,
+        self.fig.text(0.995, 0.003, "pfc2maps v%s — pré-version" % __version__,
                       ha="right", va="bottom", fontsize=7, color=MUTED)
         self.fig.canvas.mpl_connect("button_press_event", self._on_click)
         self.fig.canvas.mpl_connect("button_release_event", self._on_draw_release)
