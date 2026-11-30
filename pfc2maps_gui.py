@@ -296,7 +296,7 @@ class Gui(object):
                    command=self._zones_clear).pack(side="left")
         self.zones_box = ttk.Frame(tab_par, style="Panel.TFrame")
         self.zones_box.pack(fill="x", padx=12, pady=(2, 0))
-        ttk.Label(tab_par, text="Rectangle : glisser sur une carte. Polygone : cliquer les sommets, double-clic pour fermer. Déplacer : saisir une zone existante pour la déplacer, un coin pour la redimensionner. Chaque zone porte son modèle et son ν ; les pixels hors zones gardent le modèle global.",
+        ttk.Label(tab_par, text="Rectangle : glisser sur une carte. Polygone : clics = sommets, double-clic = fermer. Déplacer : saisir une zone pour la bouger, un coin la redimensionne. Zone = son modèle et son ν ; hors zones : modèle global.",
                   style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
                   justify="left").pack(anchor="w", padx=12, pady=(2, 0))
 
