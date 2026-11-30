@@ -298,7 +298,7 @@ class Gui(object):
                    command=self._zones_clear).pack(side="left")
         self.zones_box = ttk.Frame(tab_par, style="Panel.TFrame")
         self.zones_box.pack(fill="x", padx=12, pady=(2, 0))
-        ttk.Label(tab_par, text="Rectangle : glisser sur une carte. Polygone : clics = sommets, double-clic = fermer. Déplacer : saisir une zone pour la bouger, un coin la redimensionne. Zone = son modèle et son ν ; hors zones : modèle global.",
+        ttk.Label(tab_par, text="Rectangle : glisser sur une carte. Polygone : clics = sommets, double-clic = fermer. Déplacer : saisir une zone pour la bouger ; coin ou sommet = ajuster. Chaque zone : modèle et ν ; hors zones : global.",
                   style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
                   justify="left").pack(anchor="w", padx=12, pady=(2, 0))
 
@@ -640,7 +640,7 @@ class Gui(object):
             elif self.draw_mode == "poly":
                 hint = "clics = sommets, double-clic = fermer"
             else:
-                hint = "saisir une zone pour la déplacer ; coin = redimensionner"
+                hint = "saisir une zone pour la déplacer ; coin ou sommet = ajuster"
             self.lbl_state.config(text="dessin %s : %s" % (self.draw_mode, hint),
                                   foreground=WARN)
         else:
@@ -764,16 +764,17 @@ class Gui(object):
 
     def _on_zone_grab(self, event):
         """Mode Déplacer : attrape la zone sous le curseur. Un coin de
-        rectangle (à ~8 px écran) redimensionne, l'intérieur déplace."""
+        rectangle ou un sommet de polygone (à ~8 px écran) se déplace
+        seul, l'intérieur déplace toute la zone."""
         from matplotlib.path import Path
         if event.inaxes not in self.axs[:3]:
             return
         x, y, ax = event.xdata, event.ydata, event.inaxes
         tol = 8
         for z in reversed(self.zones):        # zone du dessus en priorité
+            sx, sy = ax.transData.transform((x, y))
             if z["kind"] == "rect":
                 (x0, y0), _, (x1, y1), _ = z["pts"]
-                sx, sy = ax.transData.transform((x, y))
                 for i, (cx, cy) in enumerate(((x0, y0), (x0, y1),
                                               (x1, y1), (x1, y0))):
                     px, py = ax.transData.transform((cx, cy))
@@ -790,12 +791,22 @@ class Gui(object):
                     self.lbl_state.config(text="déplace %s…" % z["name"],
                                           foreground=WARN)
                     return
-            elif Path(z["pts"]).contains_point((x, y)):
-                self._drag = {"z": z, "mode": "move", "x0": x, "y0": y,
-                              "orig": list(z["pts"])}
-                self.lbl_state.config(text="déplace %s…" % z["name"],
-                                      foreground=WARN)
-                return
+            else:
+                for i, (cx, cy) in enumerate(z["pts"]):
+                    px, py = ax.transData.transform((cx, cy))
+                    if abs(px - sx) <= tol and abs(py - sy) <= tol:
+                        self._drag = {"z": z, "mode": "vertex", "i": i,
+                                      "orig": list(z["pts"])}
+                        self.lbl_state.config(text="sommet %d de %s…"
+                                              % (i + 1, z["name"]),
+                                              foreground=WARN)
+                        return
+                if Path(z["pts"]).contains_point((x, y)):
+                    self._drag = {"z": z, "mode": "move", "x0": x, "y0": y,
+                                  "orig": list(z["pts"])}
+                    self.lbl_state.config(text="déplace %s…" % z["name"],
+                                          foreground=WARN)
+                    return
         self.lbl_state.config(text="aucune zone sous le curseur",
                               foreground=WARN)
 
@@ -810,6 +821,10 @@ class Gui(object):
         if d["mode"] == "move":
             dx, dy = x - d["x0"], y - d["y0"]
             z["pts"] = [(px + dx, py + dy) for (px, py) in d["orig"]]
+        elif d["mode"] == "vertex":           # un seul sommet suit le curseur
+            pts = list(d["orig"])
+            pts[d["i"]] = (x, y)
+            z["pts"] = pts
         else:                                   # resize : coin opposé fixe
             opp = d["orig"][(d["corner"] + 2) % 4]
             bx0, bx1 = sorted((x, opp[0]))
