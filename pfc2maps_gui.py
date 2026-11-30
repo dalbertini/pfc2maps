@@ -289,11 +289,11 @@ class Gui(object):
         self.btn_poly = ttk.Button(zb, text="Polygone", width=8,
                                    command=lambda: self._set_draw_mode("poly"))
         self.btn_poly.pack(side="left", padx=(0, 4))
-        self.btn_move = ttk.Button(zb, text="Déplacer", width=8,
-                                   command=lambda: self._set_draw_mode("move"))
-        self.btn_move.pack(side="left", padx=(0, 4))
         zb2 = ttk.Frame(tab_par, style="Panel.TFrame")
         zb2.pack(fill="x", padx=12, pady=(0, 2))
+        self.btn_move = ttk.Button(zb2, text="Déplacer", width=8,
+                                   command=lambda: self._set_draw_mode("move"))
+        self.btn_move.pack(side="left", padx=(0, 4))
         ttk.Button(zb2, text="Tout effacer", width=10,
                    command=self._zones_clear).pack(side="left")
         self.zones_box = ttk.Frame(tab_par, style="Panel.TFrame")
@@ -876,19 +876,23 @@ class Gui(object):
                               width=8, state="readonly", font=("Consolas", 9))
             cb.set(z["model"])
             cb.pack(side="left", padx=(6, 2))
-            en = ttk.Entry(fr, width=4, font=("Consolas", 9))
-            en.insert(0, "%.2f" % z["nu"])
-            en.pack(side="left", padx=(0, 2))
             cb.bind("<<ComboboxSelected>>",
                     lambda e, z=z, cb=cb, en=en: self._zone_param(z, cb, en))
+            fr2 = ttk.Frame(self.zones_box, style="Panel.TFrame")
+            fr2.pack(fill="x", pady=(0, 1))
+            ttk.Label(fr2, text="ν =", background=PANEL, foreground=MUTED,
+                      font=("Segoe UI", 8)).pack(side="left")
+            en = ttk.Entry(fr2, width=4, font=("Consolas", 9))
+            en.insert(0, "%.2f" % z["nu"])
+            en.pack(side="left", padx=(3, 2))
             en.bind("<Return>",
                     lambda e, z=z, cb=cb, en=en: self._zone_param(z, cb, en))
-            ttk.Button(fr, text="↻", width=3,
+            ttk.Button(fr2, text="↻", width=2,
                        command=lambda z=z, cb=cb, en=en: self._zone_param(z, cb, en)
                        ).pack(side="left")
-            ttk.Button(fr, text="⤓", width=3,
+            ttk.Button(fr2, text="⤓", width=2,
                        command=lambda z=z: self._zone_export(z)).pack(side="left")
-            ttk.Button(fr, text="✕", width=3,
+            ttk.Button(fr2, text="✕", width=2,
                        command=lambda z=z: self._zone_del(z)).pack(side="left")
 
     def _zone_export(self, z):
