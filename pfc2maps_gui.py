@@ -3,7 +3,7 @@
 """
 pfc2maps — interface de travail (Tkinter, zéro dépendance en plus)
 ================================================================
-PRÉ-VERSION — v0.3.0 (zones manuelles, export CSV)
+PRÉ-VERSION — v0.3.1 (zones éditables, export CSV horodaté)
 
     python pfc2maps_gui.py
 
@@ -160,7 +160,7 @@ class Gui(object):
                   font=("Segoe UI", 13, "bold")).pack(side="left")
         ttk.Label(inner, text="  v%s" % __version__, style="Title.TLabel",
                   font=("Segoe UI", 10)).pack(side="left", pady=(3, 0))
-        ttk.Label(inner, text="PRÉ-VERSION 0.3.0", foreground=WARN,
+        ttk.Label(inner, text="PRÉ-VERSION 0.3.1", foreground=WARN,
                   background=PANEL, font=("Segoe UI", 8, "bold")
                   ).pack(side="left", padx=12, pady=(4, 0))
         ttk.Label(inner, text="· aidé par Mistral AI", style="Title.TLabel",

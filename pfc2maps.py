@@ -4,7 +4,7 @@
 pfc2maps — décodeur de fichiers .pfc (PeakForce QNM Capture, Bruker NanoScope 10)
 ================================================================================
 
-PRÉ-VERSION — v0.3.0
+PRÉ-VERSION — v0.3.1
 Validé sur un seul fichier de référence à ce jour (voir README, section Statut).
 Les hypothèses non validées sont marquées "HYPOTHÈSE" dans le code.
 
@@ -33,7 +33,7 @@ import argparse
 
 import numpy as np
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 DEFAULTS = {
     "tip_radius_nm": 32.0,       # R (pointe RTESPA-300-30)

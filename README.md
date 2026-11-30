@@ -1,6 +1,6 @@
 # pfc2maps
 
-![statut](https://img.shields.io/badge/statut-d%C3%A9veloppement%20%2F%20debug-orange) ![version](https://img.shields.io/badge/version-0.3.0-blue) ![licence](https://img.shields.io/badge/licence-MIT-green)
+![statut](https://img.shields.io/badge/statut-d%C3%A9veloppement%20%2F%20debug-orange) ![version](https://img.shields.io/badge/version-0.3.1-blue) ![licence](https://img.shields.io/badge/licence-MIT-green)
 
 **pfc2maps** décode les fichiers **.pfc** (PeakForce QNM *Capture*, microscope AFM Bruker / NanoScope 10) en Python pur : topographie, courbes de force, cartes de métriques (module Hertz/DMT/Sneddon/JKR, adhésion, dissipation) et export direct au format **.gwy** de Gwyddion, sans Gwyddion installé.
 
@@ -29,7 +29,7 @@ Le CLI produit dans `fichier_pfc2maps/` : `fichier.gwy` (conteneur Gwyddion mult
 
 Les calculs tournent en tâche de fond (l'interface ne gèle pas), horodatés, avec journal `pfc2maps_gui.log`.
 
-⚠️ Physiquement : Sneddon (pointe conique) n'est valable que pour δ ≫ R ; avec R = 32 nm et δ ≈ 1 nm, il surestime le module (~21 GPa sur le fichier de référence) — il est là pour la comparaison pédagogique. Hertz ignore l'adhésion (sous-estime). **v0.3 : zones dessinées à la main** — un modèle et un ν par zone, carte module composite, export CSV par zone (⤓). Roadmap : **v0.4 Maugis-Dugdale**.
+⚠️ Physiquement : Sneddon (pointe conique) n'est valable que pour δ ≫ R ; avec R = 32 nm et δ ≈ 1 nm, il surestime le module (~21 GPa sur le fichier de référence) — il est là pour la comparaison pédagogique. Hertz ignore l'adhésion (sous-estime). **v0.3 : zones dessinées à la main** — un modèle et un ν par zone, carte module composite, export CSV par zone (⤓). **v0.3.1 : zones éditables** — déplacement, redimensionnement par un coin, édition de sommet de polygone, refit automatique, exports CSV horodatés. Roadmap : **v0.4 Maugis-Dugdale**.
 
 ## Méthode (validée sur le fichier de référence)
 
