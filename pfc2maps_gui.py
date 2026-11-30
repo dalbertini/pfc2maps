@@ -80,10 +80,11 @@ class Gui(object):
         self.cbs = {}             # ax -> colorbar (une seule par axe !)
         self.zones = []           # v0.3 : zones manuelles (modèle + ν chacune)
         self.zi = 0
-        self.draw_mode = None     # None | "rect" | "poly"
+        self.draw_mode = None     # None | "rect" | "poly" | "move"
         self._poly = []
         self._preview = []
         self._r0 = None
+        self._drag = None         # déplacement/redimension de zone en cours
         self._build()
         self._poll()
 
@@ -288,11 +289,14 @@ class Gui(object):
         self.btn_poly = ttk.Button(zb, text="Polygone", width=8,
                                    command=lambda: self._set_draw_mode("poly"))
         self.btn_poly.pack(side="left", padx=(0, 4))
+        self.btn_move = ttk.Button(zb, text="Déplacer", width=8,
+                                   command=lambda: self._set_draw_mode("move"))
+        self.btn_move.pack(side="left", padx=(0, 4))
         ttk.Button(zb, text="Tout effacer", width=10,
                    command=self._zones_clear).pack(side="left")
         self.zones_box = ttk.Frame(tab_par, style="Panel.TFrame")
         self.zones_box.pack(fill="x", padx=12, pady=(2, 0))
-        ttk.Label(tab_par, text="Rectangle : glisser sur une carte. Polygone : cliquer les sommets, double-clic pour fermer. Chaque zone porte son modèle et son ν ; les pixels hors zones gardent le modèle global.",
+        ttk.Label(tab_par, text="Rectangle : glisser sur une carte. Polygone : cliquer les sommets, double-clic pour fermer. Déplacer : saisir une zone existante pour la déplacer, un coin pour la redimensionner. Chaque zone porte son modèle et son ν ; les pixels hors zones gardent le modèle global.",
                   style="Warn.TLabel", font=("Segoe UI", 8), wraplength=252,
                   justify="left").pack(anchor="w", padx=12, pady=(2, 0))
 
@@ -323,6 +327,7 @@ class Gui(object):
                       ha="right", va="bottom", fontsize=7, color=MUTED)
         self.fig.canvas.mpl_connect("button_press_event", self._on_click)
         self.fig.canvas.mpl_connect("button_release_event", self._on_draw_release)
+        self.fig.canvas.mpl_connect("motion_notify_event", self._on_drag_motion)
 
     # ------------------------------------------------------- tâche de fond
     def _run_bg(self, fn, done_label):
@@ -614,21 +619,28 @@ class Gui(object):
     ZONE_COLORS = ("#5aa2ff", "#3ecf8e", "#e0a24a", "#e05a5a", "#c17bef", "#5ad4e0")
 
     def _set_draw_mode(self, mode):
-        """Mode de dessin : None (clic = courbe pixel), 'rect' ou 'poly'.
+        """Mode de dessin : None (clic = courbe pixel), 'rect', 'poly'
+        ou 'move' (déplacer/redimensionner une zone existante).
         Re-cliquer sur le même bouton pour revenir au mode normal."""
         if self.data is None:
             messagebox.showinfo("pfc2maps", "Ouvre d'abord un .pfc")
             return
         self.draw_mode = mode if mode != self.draw_mode else None
-        for btn, m in ((self.btn_rect, "rect"), (self.btn_poly, "poly")):
+        for btn, m in ((self.btn_rect, "rect"), (self.btn_poly, "poly"),
+                       (self.btn_move, "move")):
             btn.state(["pressed" if self.draw_mode == m else "!pressed"])
         self._clear_preview()
+        self._drag = None
         self._poly = []
         if self.draw_mode:
-            self.lbl_state.config(text="dessin %s : %s" % (
-                self.draw_mode,
-                "glisser sur une carte" if self.draw_mode == "rect"
-                else "clics = sommets, double-clic = fermer"), foreground=WARN)
+            if self.draw_mode == "rect":
+                hint = "glisser sur une carte"
+            elif self.draw_mode == "poly":
+                hint = "clics = sommets, double-clic = fermer"
+            else:
+                hint = "saisir une zone pour la déplacer ; coin = redimensionner"
+            self.lbl_state.config(text="dessin %s : %s" % (self.draw_mode, hint),
+                                  foreground=WARN)
         else:
             self.lbl_state.config(text="", foreground=OK)
 
@@ -657,6 +669,8 @@ class Gui(object):
             return
         if self.draw_mode == "rect":
             self._r0 = (event.xdata, event.ydata)
+        elif self.draw_mode == "move":
+            self._on_zone_grab(event)
         elif self.draw_mode == "poly":
             if getattr(event, "dblclick", False):
                 self._close_poly()
@@ -671,6 +685,9 @@ class Gui(object):
                 self.canvas.draw_idle()
 
     def _on_draw_release(self, event):
+        if self._drag is not None:
+            self._on_zone_drop(event)
+            return
         if self.draw_mode != "rect" or self._r0 is None:
             return
         if event.inaxes is None or self.data is None:
@@ -707,6 +724,112 @@ class Gui(object):
             self.lbl_state.config(text="zone trop petite", foreground=WARN)
             return
         self._add_zone(mask, pts, "poly")
+
+    def _mask_from_pts(self, pts, kind):
+        """Recalcule le masque de pixels d'après les sommets (pixels).
+        Retourne None si la zone est trop petite ou vide."""
+        d = self.data
+        if kind == "rect":
+            (x0, y0), _, (x1, y1), _ = pts
+            c0, r0 = self._px_xy(x0, y0)
+            c1, r1 = self._px_xy(x1, y1)
+            if abs(c1 - c0) < 2 or abs(r1 - r0) < 2:
+                return None
+            m = np.zeros((d.yres, d.xres), dtype=bool)
+            m[min(r0, r1):max(r0, r1) + 1, min(c0, c1):max(c0, c1) + 1] = True
+            return m
+        from matplotlib.path import Path
+        pts_px = [self._px_xy(x, y) for x, y in pts]
+        xx, yy = np.meshgrid(np.arange(d.xres), np.arange(d.yres))
+        m = Path(pts_px).contains_points(
+            np.column_stack([xx.ravel(), yy.ravel()])).reshape(d.yres, d.xres)
+        return m if m.sum() >= 10 else None
+
+    def _upd_zone_artists(self, z):
+        """Met à jour les contours d'une zone pendant le glissement
+        (sans tout redessiner)."""
+        for a in z["artists"]:
+            try:
+                if z["kind"] == "rect":
+                    (x0, y0), _, (x1, y1), _ = z["pts"]
+                    a.set_bounds(min(x0, x1), min(y0, y1),
+                                 abs(x1 - x0), abs(y1 - y0))
+                else:
+                    a.set_xy(np.asarray(z["pts"], dtype=float))
+            except Exception:
+                pass
+        self.canvas.draw_idle()
+
+    def _on_zone_grab(self, event):
+        """Mode Déplacer : attrape la zone sous le curseur. Un coin de
+        rectangle (à ~8 px écran) redimensionne, l'intérieur déplace."""
+        from matplotlib.path import Path
+        if event.inaxes not in self.axs[:3]:
+            return
+        x, y, ax = event.xdata, event.ydata, event.inaxes
+        tol = 8
+        for z in reversed(self.zones):        # zone du dessus en priorité
+            if z["kind"] == "rect":
+                (x0, y0), _, (x1, y1), _ = z["pts"]
+                sx, sy = ax.transData.transform((x, y))
+                for i, (cx, cy) in enumerate(((x0, y0), (x0, y1),
+                                              (x1, y1), (x1, y0))):
+                    px, py = ax.transData.transform((cx, cy))
+                    if abs(px - sx) <= tol and abs(py - sy) <= tol:
+                        self._drag = {"z": z, "mode": "resize", "corner": i,
+                                      "orig": list(z["pts"])}
+                        self.lbl_state.config(text="redimensionne %s…"
+                                              % z["name"], foreground=WARN)
+                        return
+                if min(x0, x1) <= x <= max(x0, x1) and \
+                   min(y0, y1) <= y <= max(y0, y1):
+                    self._drag = {"z": z, "mode": "move", "x0": x, "y0": y,
+                                  "orig": list(z["pts"])}
+                    self.lbl_state.config(text="déplace %s…" % z["name"],
+                                          foreground=WARN)
+                    return
+            elif Path(z["pts"]).contains_point((x, y)):
+                self._drag = {"z": z, "mode": "move", "x0": x, "y0": y,
+                              "orig": list(z["pts"])}
+                self.lbl_state.config(text="déplace %s…" % z["name"],
+                                      foreground=WARN)
+                return
+        self.lbl_state.config(text="aucune zone sous le curseur",
+                              foreground=WARN)
+
+    def _on_drag_motion(self, event):
+        d = self._drag
+        if d is None or event.inaxes is None or \
+           event.xdata is None or event.ydata is None:
+            return
+        z, dta = d["z"], self.data
+        x = min(max(event.xdata, 0), dta.xres - 1)
+        y = min(max(event.ydata, 0), dta.yres - 1)
+        if d["mode"] == "move":
+            dx, dy = x - d["x0"], y - d["y0"]
+            z["pts"] = [(px + dx, py + dy) for (px, py) in d["orig"]]
+        else:                                   # resize : coin opposé fixe
+            opp = d["orig"][(d["corner"] + 2) % 4]
+            bx0, bx1 = sorted((x, opp[0]))
+            by0, by1 = sorted((y, opp[1]))
+            z["pts"] = [(bx0, by0), (bx0, by1), (bx1, by1), (bx1, by0)]
+        self._upd_zone_artists(z)
+
+    def _on_zone_drop(self, event):
+        """Fin du glissement : nouveau masque, refit de la zone déplacée."""
+        d, self._drag = self._drag, None
+        z = d["z"]
+        m = self._mask_from_pts(z["pts"], z["kind"])
+        if m is None:
+            z["pts"] = d["orig"]                 # trop petite : on annule
+            self.lbl_state.config(text="zone %s trop petite : annulé"
+                                  % z["name"], foreground=WARN)
+            self._redraw_zone_overlays()
+            return
+        z["mask"] = m
+        z["emap"] = None                        # invalidate le fit de la zone
+        self._redraw_zone_overlays()
+        self._fit_zones_async()
 
     def _add_zone(self, mask, pts, kind):
         self.zi += 1
