@@ -58,6 +58,15 @@ Les calculs tournent en tâche de fond (l'interface ne gèle pas), horodatés, a
 | Validité multi-fichiers (autres tailles, autres échantillons) | 🚧 à tester sur le terrain |
 | Zones à la main (un modèle et un ν par zone) / Maugis-Dugdale | 🚧 v0.3 / v0.4 |
 
+## Outil annexe : `tools/csv2stats.py`
+
+`python tools/csv2stats.py` : petit utilitaire autonome (numpy + matplotlib uniquement) pour explorer les CSV exportés par le GUI (valeurs de module d'une zone, etc.) :
+
+- histogramme à **largeur de classe réglable**, médiane / Q1 / Q3 marquées en pointillés ;
+- statistiques complètes : moyenne, écart-type, médiane, quantiles, IQR, **asymétrie brute et en ln** (test de log-normalité d'un coup d'œil, fréquent pour les cartes de module) ;
+- tolère les CSV à une colonne, séparateurs `,` ou `;`, décimales `.` ou `,` ;
+- export **PNG** de l'histogramme et **TXT** des statistiques.
+
 ## Références
 
 - Spécification du format GWY : <http://gwyddion.net/documentation/user-guide-en/gwyfile-format.html>
