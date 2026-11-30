@@ -292,7 +292,9 @@ class Gui(object):
         self.btn_move = ttk.Button(zb, text="Déplacer", width=8,
                                    command=lambda: self._set_draw_mode("move"))
         self.btn_move.pack(side="left", padx=(0, 4))
-        ttk.Button(zb, text="Tout effacer", width=10,
+        zb2 = ttk.Frame(tab_par, style="Panel.TFrame")
+        zb2.pack(fill="x", padx=12, pady=(0, 2))
+        ttk.Button(zb2, text="Tout effacer", width=10,
                    command=self._zones_clear).pack(side="left")
         self.zones_box = ttk.Frame(tab_par, style="Panel.TFrame")
         self.zones_box.pack(fill="x", padx=12, pady=(2, 0))
