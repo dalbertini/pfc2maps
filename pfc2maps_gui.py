@@ -915,7 +915,9 @@ class Gui(object):
             return
         fn = filedialog.asksaveasfilename(
             defaultextension=".csv",
-            initialfile="pfc2maps_%s_%s.csv" % (z["name"], z["model"].replace(" ", "")),
+            initialfile="%s_pfc2maps_%s_%s.csv" % (
+                time.strftime("%Y%m%d_%H%M%S"),
+                z["name"], z["model"].replace(" ", "")),
             title="Exporter les valeurs de %s" % z["name"],
             filetypes=[("CSV", "*.csv"), ("Tous les fichiers", "*.*")])
         if not fn:
